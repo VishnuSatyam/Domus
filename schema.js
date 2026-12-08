@@ -5,6 +5,8 @@ const listingSchema = Joi.object({
     title: Joi.string().trim().min(3).max(120).required(),
     description: Joi.string().trim().min(1).max(5000).required(),
     price: Joi.number().min(0).max(10000000).required(),
+    // Optional so legacy clients and listings can rely on the model default.
+    maxGuests: Joi.number().integer().min(1).max(30),
     country: Joi.string().trim().min(2).max(100).required(),
     location: Joi.string().trim().min(2).max(150).required(),
     category: Joi.string().valid("home", "experience", "service").default("home"),

@@ -16,6 +16,13 @@ const listingSchema = new Schema({
         publicId: String,
     },
     price: { type: Number, required: true, min: 0, max: 10000000 },
+    maxGuests: {
+        type: Number,
+        required: true,
+        min: 1,
+        max: 30,
+        default: 1,
+    },
     location: { type: String, required: true, trim: true, minlength: 2, maxlength: 150, index: true },
     country: { type: String, required: true, trim: true, minlength: 2, maxlength: 100, index: true },
     category: {

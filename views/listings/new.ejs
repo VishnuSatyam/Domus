@@ -61,7 +61,22 @@
           <div class="invalid-feedback">Please enter a price.</div>
         </div>
 
-        <div class="mb-3 col-md-8">
+        <div class="mb-3 col-md-4">
+          <label for="maxGuests" class="form-label">Maximum guests</label>
+          <input
+            type="number"
+            name="listing[maxGuests]"
+            id="maxGuests"
+            min="1"
+            max="30"
+            value="1"
+            class="form-control"
+            required
+          />
+          <div class="invalid-feedback">Please enter between 1 and 30 guests.</div>
+        </div>
+
+        <div class="mb-3 col-md-4">
           <label for="country" class="form-label">Country</label>
           <input
             type="text"

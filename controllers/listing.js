@@ -4,9 +4,11 @@ const Review = require("../models/review.js");
 const ExpressError = require("../utils/ExpressError.js");
 const { imageFromUpload, deleteImage } = require("../utils/cloudinary.js");
 
-const listingFields = ["title", "description", "price", "country", "location", "category"];
+const listingFields = ["title", "description", "price", "maxGuests", "country", "location", "category"];
 const pickListingFields = (listing) => Object.fromEntries(
-  listingFields.map((field) => [field, listing[field]]),
+  listingFields
+    .filter((field) => listing[field] !== undefined)
+    .map((field) => [field, listing[field]]),
 );
 
 module.exports.index = async (req, res) => {
