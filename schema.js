@@ -21,3 +21,11 @@ module.exports.reviewSchema = Joi.object({
     comment: Joi.string().trim().min(1).max(2000).required(),
   }).required().unknown(false),
 });
+
+module.exports.bookingSchema = Joi.object({
+  booking: Joi.object({
+    checkIn: Joi.string().required(),
+    checkOut: Joi.string().required(),
+    guests: Joi.number().integer().min(1).max(30).required(),
+  }).required().unknown(false),
+});

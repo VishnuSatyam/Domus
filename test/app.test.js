@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const { after, afterEach, before, test } = require("node:test");
 const request = require("supertest");
-const { MongoMemoryServer } = require("mongodb-memory-server");
+const { MongoMemoryReplSet } = require("mongodb-memory-server");
 const mongoose = require("mongoose");
 
 let mongoServer;
@@ -32,10 +32,41 @@ async function createListing(owner, fields = {}) {
   return Listing.create({ ...listingData, ...fields, image: fields.image || { url: "https://example.test/image.jpg" }, owner: owner._id });
 }
 
+async function reserveNights({ host, guest, listing, checkIn, checkOut }) {
+  const booking = await Booking.create({
+    listing: listing._id,
+    guest: guest._id,
+    host: host._id,
+    checkIn: new Date(`${checkIn}T00:00:00.000Z`),
+    checkOut: new Date(`${checkOut}T00:00:00.000Z`),
+    guests: 1,
+    nightlyPrice: listing.price,
+    nights: 2,
+    totalPrice: listing.price * 2,
+    listingSnapshot: {
+      title: listing.title,
+      location: listing.location,
+      country: listing.country,
+      imageUrl: listing.image.url,
+    },
+  });
+  const start = new Date(`${checkIn}T00:00:00.000Z`);
+  const end = new Date(`${checkOut}T00:00:00.000Z`);
+  const nights = [];
+  for (let night = start; night < end; night = new Date(night.getTime() + 86400000)) {
+    nights.push({ listing: listing._id, booking: booking._id, night });
+  }
+  await ReservedNight.insertMany(nights);
+  return booking;
+}
+
 before(async () => {
   const bundledMongod = "C:\\Program Files\\MongoDB\\Server\\8.2\\bin\\mongod.exe";
   const systemBinary = process.env.MONGOMS_SYSTEM_BINARY || (fs.existsSync(bundledMongod) ? bundledMongod : undefined);
-  mongoServer = await MongoMemoryServer.create({ binary: systemBinary ? { systemBinary } : undefined });
+  mongoServer = await MongoMemoryReplSet.create({
+    binary: systemBinary ? { systemBinary } : undefined,
+    replSet: { count: 1 },
+  });
   process.env.ATLASDB_URL = mongoServer.getUri();
   app = require("../app.js");
   Booking = require("../models/booking.js");
@@ -63,13 +94,16 @@ after(async () => {
   await mongoServer.stop();
 });
 
-test("unauthenticated users cannot change listings or create reviews", async () => {
+test("unauthenticated users cannot change listings, create reviews, or create bookings", async () => {
   const owner = await createUser("owner");
   const listing = await createListing(owner);
   await request(app).post("/listings").type("form").send({ listing: listingData }).expect(302);
   await request(app).get(`/listings/${listing._id}/edit`).expect(302);
   await request(app).delete(`/listings/${listing._id}`).expect(302);
   await request(app).post(`/listings/${listing._id}/reviews`).type("form").send({ review: { rating: 5, comment: "Great stay" } }).expect(302);
+  await request(app).post(`/listings/${listing._id}/bookings`).type("form").send({
+    booking: { checkIn: "2027-06-10", checkOut: "2027-06-11", guests: 1 },
+  }).expect(302);
 });
 
 test("listing owners can edit and delete, while other users cannot", async () => {
@@ -184,6 +218,171 @@ test("destination and category controls filter listings", async () => {
   const response = await request(app).get("/listings?where=goa&category=home").expect(200);
   assert.match(response.text, /Goa home/);
   assert.doesNotMatch(response.text, /Delhi tour/);
+});
+
+test("availability search filters guest capacity and conflicting reserved nights", async () => {
+  const host = await createUser("host");
+  const guest = await createUser("guest");
+  const available = await createListing(host, { title: "Available villa", maxGuests: 3 });
+  const reserved = await createListing(host, { title: "Reserved villa", maxGuests: 4 });
+  await createListing(host, { title: "Small studio", maxGuests: 1 });
+  await reserveNights({ host, guest, listing: reserved, checkIn: "2027-05-10", checkOut: "2027-05-12" });
+
+  const response = await request(app)
+    .get("/listings?startDate=2027-05-10&endDate=2027-05-12&guests=2")
+    .expect(200);
+  assert.match(response.text, /Available villa/);
+  assert.doesNotMatch(response.text, /Reserved villa/);
+  assert.doesNotMatch(response.text, /Small studio/);
+  assert.match(response.text, new RegExp(`/listings/${available._id}\\?startDate=2027-05-10`));
+});
+
+test("availability treats checkout as exclusive and reports it on listing details", async () => {
+  const host = await createUser("host");
+  const guest = await createUser("guest");
+  const listing = await createListing(host, { maxGuests: 2 });
+  await reserveNights({ host, guest, listing, checkIn: "2027-05-10", checkOut: "2027-05-12" });
+
+  const overlapping = await request(app)
+    .get(`/listings/${listing._id}?startDate=2027-05-11&endDate=2027-05-13&guests=2`)
+    .expect(200);
+  assert.match(overlapping.text, /Not available for this 2-night stay for 2 guests/);
+
+  const adjacent = await request(app)
+    .get(`/listings/${listing._id}?startDate=2027-05-12&endDate=2027-05-14&guests=2`)
+    .expect(200);
+  assert.match(adjacent.text, /Available for this 2-night stay for 2 guests/);
+});
+
+test("availability ignores invalid or incomplete dates and safely handles invalid guests", async () => {
+  const host = await createUser("host");
+  const guest = await createUser("guest");
+  const reserved = await createListing(host, { title: "Reserved villa", maxGuests: 2 });
+  const compact = await createListing(host, { title: "Compact home", maxGuests: 1 });
+  await reserveNights({ host, guest, listing: reserved, checkIn: "2027-05-10", checkOut: "2027-05-12" });
+
+  const incomplete = await request(app).get("/listings?startDate=2027-05-10&guests=2").expect(200);
+  assert.match(incomplete.text, /Reserved villa/);
+  assert.doesNotMatch(incomplete.text, /Compact home/);
+
+  const invalid = await request(app).get("/listings?startDate=2027-02-30&endDate=2027-03-02&guests=two").expect(200);
+  assert.match(invalid.text, /Reserved villa/);
+  assert.match(invalid.text, /Compact home/);
+
+  const reversed = await request(app).get("/listings?startDate=2027-05-12&endDate=2027-05-10").expect(200);
+  assert.match(reversed.text, /Reserved villa/);
+  assert.match(reversed.text, /Compact home/);
+
+  const overCapacity = await request(app)
+    .get(`/listings/${compact._id}?startDate=2027-05-12&endDate=2027-05-13&guests=2`)
+    .expect(200);
+  assert.match(overCapacity.text, /Not available for this 1-night stay for 2 guests/);
+});
+
+test("authenticated guests can create a booking with server-calculated reservation facts", async () => {
+  const host = await createUser("host");
+  await createUser("guest");
+  const listing = await createListing(host, { price: 1250, maxGuests: 3 });
+  const agent = await login("guest");
+
+  await agent.post(`/listings/${listing._id}/bookings`).type("form").send({
+    booking: { checkIn: "2027-06-10", checkOut: "2027-06-13", guests: 2 },
+  }).expect(302);
+
+  const booking = await Booking.findOne({ listing: listing._id });
+  assert.equal(booking.guest.toString(), (await User.findOne({ username: "guest" }))._id.toString());
+  assert.equal(booking.host.toString(), host._id.toString());
+  assert.equal(booking.nights, 3);
+  assert.equal(booking.nightlyPrice, 1250);
+  assert.equal(booking.totalPrice, 3750);
+  assert.deepEqual(booking.listingSnapshot.toObject(), {
+    title: listing.title,
+    location: listing.location,
+    country: listing.country,
+    imageUrl: listing.image.url,
+  });
+  const reservedNights = await ReservedNight.find({ booking: booking._id }).sort({ night: 1 });
+  assert.deepEqual(
+    reservedNights.map((reservedNight) => reservedNight.night.toISOString().slice(0, 10)),
+    ["2027-06-10", "2027-06-11", "2027-06-12"],
+  );
+});
+
+test("booking creation rejects invalid dates, guest counts, and unavailable stays", async () => {
+  const host = await createUser("host");
+  await createUser("guest");
+  const listing = await createListing(host, { maxGuests: 2 });
+  const agent = await login("guest");
+
+  await agent.post(`/listings/${listing._id}/bookings`).type("form").send({
+    booking: { checkIn: "2027-02-30", checkOut: "2027-03-02", guests: 1 },
+  }).expect(400);
+  await agent.post(`/listings/${listing._id}/bookings`).type("form").send({
+    booking: { checkIn: "2027-06-10", checkOut: "2027-06-11", guests: 3 },
+  }).expect(400);
+  await agent.post(`/listings/${listing._id}/bookings`).type("form").send({
+    booking: { checkIn: "2027-06-10", checkOut: "2027-06-11", guests: 0 },
+  }).expect(400);
+  await agent.post("/listings/not-an-id/bookings").type("form").send({
+    booking: { checkIn: "2027-06-10", checkOut: "2027-06-11", guests: 1 },
+  }).expect(404);
+  await agent.post(`/listings/${listing._id}/bookings`).type("form").send({
+    booking: { checkIn: "2027-06-10", checkOut: "2027-06-11", guests: 1, totalPrice: 1 },
+  }).expect(400);
+
+  await reserveNights({ host, guest: await User.findOne({ username: "guest" }), listing, checkIn: "2027-06-10", checkOut: "2027-06-12" });
+  await agent.post(`/listings/${listing._id}/bookings`).type("form").send({
+    booking: { checkIn: "2027-06-11", checkOut: "2027-06-13", guests: 1 },
+  }).expect(409);
+  assert.equal(await Booking.countDocuments({ listing: listing._id }), 1);
+});
+
+test("listing owners cannot book their own listings", async () => {
+  const host = await createUser("host");
+  const listing = await createListing(host);
+  const agent = await login("host");
+
+  await agent.post(`/listings/${listing._id}/bookings`).type("form").send({
+    booking: { checkIn: "2027-06-10", checkOut: "2027-06-11", guests: 1 },
+  }).expect(403);
+  assert.equal(await Booking.countDocuments(), 0);
+  assert.equal(await ReservedNight.countDocuments(), 0);
+});
+
+test("concurrent overlapping booking attempts leave only one reservation", async () => {
+  const host = await createUser("host");
+  await createUser("guest-one");
+  await createUser("guest-two");
+  const listing = await createListing(host, { maxGuests: 2 });
+  const firstAgent = await login("guest-one");
+  const secondAgent = await login("guest-two");
+  const bookingRequest = { booking: { checkIn: "2027-06-10", checkOut: "2027-06-12", guests: 1 } };
+
+  const responses = await Promise.all([
+    firstAgent.post(`/listings/${listing._id}/bookings`).type("form").send(bookingRequest),
+    secondAgent.post(`/listings/${listing._id}/bookings`).type("form").send(bookingRequest),
+  ]);
+  assert.deepEqual(responses.map((response) => response.status).sort(), [302, 409]);
+  assert.equal(await Booking.countDocuments({ listing: listing._id }), 1);
+  assert.equal(await ReservedNight.countDocuments({ listing: listing._id }), 2);
+});
+
+test("a reservation write failure rolls back the booking transaction", async () => {
+  const host = await createUser("host");
+  await createUser("guest");
+  const listing = await createListing(host);
+  const agent = await login("guest");
+  const originalInsertMany = ReservedNight.insertMany;
+  ReservedNight.insertMany = async () => { throw new Error("forced reservation write failure"); };
+  try {
+    await agent.post(`/listings/${listing._id}/bookings`).type("form").send({
+      booking: { checkIn: "2027-06-10", checkOut: "2027-06-12", guests: 1 },
+    }).expect(500);
+  } finally {
+    ReservedNight.insertMany = originalInsertMany;
+  }
+  assert.equal(await Booking.countDocuments({ listing: listing._id }), 0);
+  assert.equal(await ReservedNight.countDocuments({ listing: listing._id }), 0);
 });
 
 test("booking records retain reservation facts and reserved nights are unique per listing date", async () => {

@@ -1,0 +1,27 @@
+const express = require("express");
+const router = express.Router();
+const { bookingSchema } = require("../schema.js");
+const ExpressError = require("../utils/ExpressError.js");
+const { isLoggedIn } = require("../middleware.js");
+const bookingsController = require("../controllers/bookings.js");
+
+const validateBooking = (req, res, next) => {
+  const { error, value } = bookingSchema.validate(req.body, {
+    abortEarly: false,
+    convert: true,
+  });
+  if (error) {
+    throw new ExpressError(error.details.map((detail) => detail.message).join(","), 400);
+  }
+  req.body = value;
+  next();
+};
+
+router.post(
+  "/:id/bookings",
+  isLoggedIn("You must be logged in to create a booking!"),
+  validateBooking,
+  bookingsController.createBooking,
+);
+
+module.exports = router;

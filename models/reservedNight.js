@@ -24,5 +24,8 @@ reservedNightSchema.index(
   { unique: true, name: "listingNightUnique" },
 );
 reservedNightSchema.index({ booking: 1 });
+// Supports the availability lookup, which finds all listings occupied during a
+// requested range without loading a reservation document per listing.
+reservedNightSchema.index({ night: 1, listing: 1 });
 
 module.exports = mongoose.model("ReservedNight", reservedNightSchema);

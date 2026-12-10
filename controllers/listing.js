@@ -1,8 +1,10 @@
 const mongoose = require("mongoose");
 const Listing = require("../models/listing.js");
 const Review = require("../models/review.js");
+const ReservedNight = require("../models/reservedNight.js");
 const ExpressError = require("../utils/ExpressError.js");
 const { imageFromUpload, deleteImage } = require("../utils/cloudinary.js");
+const { parseAvailabilitySearch, reservedNightFilter } = require("../utils/availability.js");
 
 const listingFields = ["title", "description", "price", "maxGuests", "country", "location", "category"];
 const pickListingFields = (listing) => Object.fromEntries(
@@ -14,6 +16,7 @@ const pickListingFields = (listing) => Object.fromEntries(
 module.exports.index = async (req, res) => {
   const { where = "", category = "all", startDate = "", endDate = "", guests = "" } = req.query;
   const filters = {};
+  const availabilitySearch = parseAvailabilitySearch(req.query);
   const normalizedWhere = String(where).trim();
   const allowedCategories = ["all", "home", "experience", "service"];
   const activeCategory = allowedCategories.includes(category) ? category : "all";
@@ -33,9 +36,31 @@ module.exports.index = async (req, res) => {
       : activeCategory;
   }
 
+  // A capacity query is independent of dates. Legacy listings that have no
+  // persisted maxGuests value retain their schema-default capacity of one.
+  if (availabilitySearch.guests > 1) {
+    filters.maxGuests = { $gte: availabilitySearch.guests };
+  }
+
+  if (availabilitySearch.stay) {
+    const unavailableListingIds = await ReservedNight.distinct(
+      "listing",
+      reservedNightFilter({ stay: availabilitySearch.stay }),
+    );
+    if (unavailableListingIds.length) filters._id = { $nin: unavailableListingIds };
+  }
+
   const allListings = await Listing.find(filters);
+  const detailSearch = new URLSearchParams();
+  if (availabilitySearch.startDate) detailSearch.set("startDate", availabilitySearch.startDate);
+  if (availabilitySearch.endDate) detailSearch.set("endDate", availabilitySearch.endDate);
+  if (availabilitySearch.guests) detailSearch.set("guests", String(availabilitySearch.guests));
   res.locals.activeCategory = activeCategory;
-  res.render("listings/index", { allListings, search: { where: normalizedWhere, startDate, endDate, guests } });
+  res.render("listings/index", {
+    allListings,
+    detailSearch: detailSearch.toString(),
+    search: { where: normalizedWhere, startDate, endDate, guests },
+  });
 };
 
 module.exports.renderNewForm = (req, res) => {
@@ -44,6 +69,7 @@ module.exports.renderNewForm = (req, res) => {
 
 module.exports.showListing = async (req, res) => {
   const { id } = req.params;
+  const availabilitySearch = parseAvailabilitySearch(req.query);
 
   if (!mongoose.Types.ObjectId.isValid(id)) {
     req.flash("error", "This listing does not exist.");
@@ -62,7 +88,20 @@ module.exports.showListing = async (req, res) => {
     return res.redirect("/listings");
   }
 
-  res.render("listings/show", { listing });
+  let availability = null;
+  if (availabilitySearch.stay) {
+    const hasCapacity = !availabilitySearch.guests || listing.maxGuests >= availabilitySearch.guests;
+    const conflictingNight = hasCapacity && await ReservedNight.exists(
+      reservedNightFilter({ listing: listing._id, stay: availabilitySearch.stay }),
+    );
+    availability = {
+      available: hasCapacity && !conflictingNight,
+      guests: availabilitySearch.guests,
+      nights: availabilitySearch.stay.nights,
+    };
+  }
+
+  res.render("listings/show", { listing, availability });
 };
 
 module.exports.createListing = async (req, res) => {

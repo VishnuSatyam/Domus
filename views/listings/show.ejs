@@ -23,6 +23,14 @@
         <p class="card-text"><b>Location:</b> <%= listing.location %></p>
 
         <p class="card-text"><b>Country:</b> <%= listing.country %></p>
+
+        <p class="card-text"><b>Maximum guests:</b> <%= listing.maxGuests %></p>
+
+        <% if (availability) { %>
+          <p class="card-text <%= availability.available ? "text-success" : "text-danger" %>">
+            <%= availability.available ? "Available" : "Not available" %> for this <%= availability.nights %>-night stay<%= availability.guests ? ` for ${availability.guests} guest${availability.guests === 1 ? "" : "s"}` : "" %>.
+          </p>
+        <% } %>
       </div>
     </div>
 

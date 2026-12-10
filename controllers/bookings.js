@@ -1,0 +1,80 @@
+const mongoose = require("mongoose");
+const Booking = require("../models/booking.js");
+const Listing = require("../models/listing.js");
+const ReservedNight = require("../models/reservedNight.js");
+const ExpressError = require("../utils/ExpressError.js");
+const { createStay } = require("../utils/bookingDates.js");
+const { reservedNightFilter } = require("../utils/availability.js");
+
+module.exports.createBooking = async (req, res) => {
+  const { id } = req.params;
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    throw new ExpressError("Listing not found", 404);
+  }
+
+  let stay;
+  try {
+    stay = createStay(req.body.booking.checkIn, req.body.booking.checkOut);
+  } catch (error) {
+    throw new ExpressError(error.message, 400);
+  }
+
+  const guests = req.body.booking.guests;
+  const session = await mongoose.startSession();
+  try {
+    await session.withTransaction(async () => {
+      const listing = await Listing.findById(id).session(session);
+      if (!listing) throw new ExpressError("Listing not found", 404);
+      if (listing.owner.equals(req.user._id)) {
+        throw new ExpressError("You cannot book your own listing.", 403);
+      }
+      if (guests > listing.maxGuests) {
+        throw new ExpressError("This listing cannot accommodate that many guests.", 400);
+      }
+
+      const conflict = await ReservedNight.exists(
+        reservedNightFilter({ listing: listing._id, stay }),
+      ).session(session);
+      if (conflict) throw new ExpressError("These dates are not available.", 409);
+
+      const [booking] = await Booking.create([{
+        listing: listing._id,
+        guest: req.user._id,
+        host: listing.owner,
+        checkIn: stay.checkIn,
+        checkOut: stay.checkOut,
+        guests,
+        nightlyPrice: listing.price,
+        nights: stay.nights,
+        totalPrice: listing.price * stay.nights,
+        listingSnapshot: {
+          title: listing.title,
+          location: listing.location,
+          country: listing.country,
+          imageUrl: listing.image.url,
+        },
+      }], { session });
+
+      await ReservedNight.insertMany(
+        stay.occupiedNights.map((night) => ({
+          listing: listing._id,
+          booking: booking._id,
+          night,
+        })),
+        { session, ordered: true },
+      );
+    });
+  } catch (error) {
+    // The unique listing/night index is the final safeguard when requests race
+    // after the availability check but before their reservations are written.
+    if (error && error.code === 11000) {
+      throw new ExpressError("These dates are no longer available.", 409);
+    }
+    throw error;
+  } finally {
+    await session.endSession();
+  }
+
+  req.flash("success", "Booking created!");
+  res.redirect(`/listings/${id}`);
+};
