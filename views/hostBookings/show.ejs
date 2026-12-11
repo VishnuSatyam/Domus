@@ -1,0 +1,45 @@
+<% layout("layouts/boilerplate") %>
+
+<section class="booking-details">
+  <a class="btn btn-link px-0 mb-3" href="/host/bookings"><i class="bi bi-arrow-left" aria-hidden="true"></i> Back to My Reservations</a>
+  <% const statusClass = booking.status === "confirmed" ? "text-bg-success" : booking.status === "cancelled" ? "text-bg-secondary" : "text-bg-warning"; %>
+  <div class="card booking-card border rounded-4 overflow-hidden">
+    <% if (booking.snapshot.imageUrl) { %>
+      <img src="<%= booking.snapshot.imageUrl %>" class="booking-details-image" alt="<%= booking.snapshot.title %>" />
+    <% } else { %>
+      <div class="booking-details-image booking-image-fallback d-flex align-items-center justify-content-center text-muted"><i class="bi bi-image" aria-hidden="true"></i><span class="visually-hidden">Image unavailable</span></div>
+    <% } %>
+    <div class="card-body p-4 p-lg-5">
+      <div class="d-flex justify-content-between align-items-start gap-3 mb-4">
+        <div>
+          <p class="text-muted mb-1">Reservation <code><%= booking.id %></code></p>
+          <h1 class="h2 mb-1"><%= booking.snapshot.title %></h1>
+          <p class="text-muted mb-1"><%= booking.snapshot.location %>, <%= booking.snapshot.country %></p>
+          <p class="mb-0"><span class="fw-semibold">Guest:</span> <%= booking.guest.username %> · <%= booking.guest.email %></p>
+        </div>
+        <span class="badge <%= statusClass %> text-capitalize"><%= booking.status %></span>
+      </div>
+      <dl class="row booking-details mb-0">
+        <dt class="col-sm-4">Check-in</dt>
+        <dd class="col-sm-8"><% if (booking.checkIn.iso) { %><time datetime="<%= booking.checkIn.iso %>"><%= booking.checkIn.label %></time><% } else { %><%= booking.checkIn.label %><% } %></dd>
+        <dt class="col-sm-4">Check-out</dt>
+        <dd class="col-sm-8"><% if (booking.checkOut.iso) { %><time datetime="<%= booking.checkOut.iso %>"><%= booking.checkOut.label %></time><% } else { %><%= booking.checkOut.label %><% } %></dd>
+        <dt class="col-sm-4">Nights</dt>
+        <dd class="col-sm-8"><%= booking.nights %></dd>
+        <dt class="col-sm-4">Guests</dt>
+        <dd class="col-sm-8"><%= booking.guests %></dd>
+        <dt class="col-sm-4">Nightly price</dt>
+        <dd class="col-sm-8"><%= booking.nightlyPrice === "Unavailable" ? booking.nightlyPrice : `₹${booking.nightlyPrice}` %></dd>
+        <dt class="col-sm-4">Total price</dt>
+        <dd class="col-sm-8 fw-semibold"><%= booking.totalPrice === "Unavailable" ? booking.totalPrice : `₹${booking.totalPrice}` %></dd>
+        <dt class="col-sm-4">Booked on</dt>
+        <dd class="col-sm-8"><% if (booking.createdAt.iso) { %><time datetime="<%= booking.createdAt.iso %>"><%= booking.createdAt.label %></time><% } else { %><%= booking.createdAt.label %><% } %></dd>
+      </dl>
+      <% if (booking.status === "pending") { %>
+        <form action="/host/bookings/<%= booking.id %>/confirm" method="POST" class="mt-4">
+          <button class="btn add-btn text-white">Confirm reservation</button>
+        </form>
+      <% } %>
+    </div>
+  </div>
+</section>

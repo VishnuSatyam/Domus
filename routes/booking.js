@@ -29,6 +29,24 @@ router.get(
   bookingsController.show,
 );
 
+router.get(
+  "/host/bookings",
+  isLoggedIn("You must be logged in to view reservations!"),
+  bookingsController.hostIndex,
+);
+
+router.get(
+  "/host/bookings/:bookingId",
+  isLoggedIn("You must be logged in to view reservations!"),
+  bookingsController.showHostBooking,
+);
+
+router.post(
+  "/host/bookings/:bookingId/confirm",
+  isLoggedIn("You must be logged in to manage reservations!"),
+  bookingsController.confirmHostBooking,
+);
+
 router.post(
   "/listings/:id/bookings",
   isLoggedIn("You must be logged in to create a booking!"),

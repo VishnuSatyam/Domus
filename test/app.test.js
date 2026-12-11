@@ -32,6 +32,27 @@ async function createListing(owner, fields = {}) {
   return Listing.create({ ...listingData, ...fields, image: fields.image || { url: "https://example.test/image.jpg" }, owner: owner._id });
 }
 
+async function createBookingRecord({ host, guest, listing, fields = {} }) {
+  return Booking.create({
+    listing: listing._id,
+    guest: guest._id,
+    host: host._id,
+    checkIn: new Date("2027-10-10T00:00:00.000Z"),
+    checkOut: new Date("2027-10-12T00:00:00.000Z"),
+    guests: 2,
+    nightlyPrice: listing.price,
+    nights: 2,
+    totalPrice: listing.price * 2,
+    listingSnapshot: {
+      title: listing.title,
+      location: listing.location,
+      country: listing.country,
+      imageUrl: listing.image.url,
+    },
+    ...fields,
+  });
+}
+
 async function reserveNights({ host, guest, listing, checkIn, checkOut }) {
   const booking = await Booking.create({
     listing: listing._id,
@@ -429,6 +450,118 @@ test("guests can view only their own booking details from immutable snapshots", 
 
   const unauthenticated = await request(app).get(`/bookings/${booking._id}`).expect(302);
   assert.equal(unauthenticated.headers.location, "/login");
+});
+
+test("hosts see only their reservations, newest first, with snapshot and guest details", async () => {
+  const host = await createUser("host");
+  const otherHost = await createUser("other-host");
+  const guest = await createUser("guest");
+  const otherGuest = await createUser("other-guest");
+  const listing = await createListing(host, { title: "Current host listing", location: "Goa" });
+  const otherListing = await createListing(otherHost, { title: "Other host listing", location: "Delhi" });
+  const olderBooking = await createBookingRecord({
+    host,
+    guest,
+    listing,
+    fields: { listingSnapshot: { title: "Older reservation snapshot", location: "Old Goa", country: "India", imageUrl: "https://example.test/old.jpg" } },
+  });
+  const newerBooking = await createBookingRecord({
+    host,
+    guest,
+    listing,
+    fields: { listingSnapshot: { title: "Newer reservation snapshot", location: "Panaji", country: "India", imageUrl: "https://example.test/new.jpg" } },
+  });
+  await createBookingRecord({ host: otherHost, guest: otherGuest, listing: otherListing });
+  await Booking.collection.insertOne({
+    _id: new mongoose.Types.ObjectId(),
+    listing: listing._id,
+    guest: new mongoose.Types.ObjectId(),
+    host: host._id,
+    checkIn: null,
+    checkOut: "not-a-date",
+    guests: 1,
+    nightlyPrice: 1200,
+    nights: 1,
+    totalPrice: 1200,
+    status: "pending",
+    createdAt: new Date("2027-03-01T00:00:00.000Z"),
+  });
+  await Booking.collection.updateOne({ _id: olderBooking._id }, { $set: { createdAt: new Date("2027-01-01T00:00:00.000Z") } });
+  await Booking.collection.updateOne({ _id: newerBooking._id }, { $set: { createdAt: new Date("2027-02-01T00:00:00.000Z") } });
+  await Listing.updateOne({ _id: listing._id }, { $set: { title: "Changed host listing" } });
+
+  const agent = await login("host");
+  const dashboard = await agent.get("/host/bookings").expect(200);
+  assert.match(dashboard.text, /Newer reservation snapshot/);
+  assert.match(dashboard.text, /guest/);
+  assert.match(dashboard.text, /Panaji, India/);
+  assert.match(dashboard.text, /Listing details unavailable/);
+  assert.match(dashboard.text, /Guest details unavailable/);
+  assert.match(dashboard.text, /Date unavailable/);
+  assert.doesNotMatch(dashboard.text, /Other host listing/);
+  assert.doesNotMatch(dashboard.text, /Changed host listing/);
+  assert.ok(dashboard.text.indexOf("Newer reservation snapshot") < dashboard.text.indexOf("Older reservation snapshot"));
+
+  const details = await agent.get(`/host/bookings/${newerBooking._id}`).expect(200);
+  assert.match(details.text, /Newer reservation snapshot/);
+  assert.match(details.text, /guest@example\.test/);
+  assert.match(details.text, /2027-10-10/);
+  assert.doesNotMatch(details.text, /Changed host listing/);
+});
+
+test("host reservation dashboard has an empty state and requires authentication", async () => {
+  const unauthenticated = await request(app).get("/host/bookings").expect(302);
+  assert.equal(unauthenticated.headers.location, "/login");
+  await createUser("host");
+  const response = await (await login("host")).get("/host/bookings").expect(200);
+  assert.match(response.text, /No reservations yet/);
+});
+
+test("host reservation details and confirmation enforce ownership and pending transitions", async () => {
+  const host = await createUser("host");
+  const otherHost = await createUser("other-host");
+  const guest = await createUser("guest");
+  const listing = await createListing(host);
+  const booking = await reserveNights({ host, guest, listing, checkIn: "2027-11-10", checkOut: "2027-11-12" });
+  const reservedCount = await ReservedNight.countDocuments({ booking: booking._id });
+  const hostAgent = await login("host");
+
+  await hostAgent.post(`/host/bookings/${booking._id}/confirm`).expect(302);
+  assert.equal((await Booking.findById(booking._id)).status, "confirmed");
+  assert.equal(await ReservedNight.countDocuments({ booking: booking._id }), reservedCount);
+  await hostAgent.post(`/host/bookings/${booking._id}/confirm`).expect(409);
+
+  const cancelled = await createBookingRecord({ host, guest, listing, fields: { status: "cancelled" } });
+  await hostAgent.post(`/host/bookings/${cancelled._id}/confirm`).expect(409);
+  await hostAgent.get("/host/bookings/not-an-object-id").expect(404);
+  await hostAgent.post("/host/bookings/not-an-object-id/confirm").expect(404);
+  await hostAgent.get(`/host/bookings/${new mongoose.Types.ObjectId()}`).expect(404);
+  await hostAgent.post(`/host/bookings/${new mongoose.Types.ObjectId()}/confirm`).expect(404);
+
+  const guestAgent = await login("guest");
+  await guestAgent.get(`/host/bookings/${booking._id}`).expect(404);
+  await guestAgent.post(`/host/bookings/${booking._id}/confirm`).expect(404);
+  const otherHostAgent = await login("other-host");
+  await otherHostAgent.get(`/host/bookings/${booking._id}`).expect(404);
+  await otherHostAgent.post(`/host/bookings/${booking._id}/confirm`).expect(404);
+
+  const unauthenticated = await request(app).get(`/host/bookings/${booking._id}`).expect(302);
+  assert.equal(unauthenticated.headers.location, "/login");
+});
+
+test("concurrent host confirmation requests permit only one pending transition", async () => {
+  const host = await createUser("host");
+  const guest = await createUser("guest");
+  const listing = await createListing(host);
+  const booking = await createBookingRecord({ host, guest, listing });
+  const agent = await login("host");
+
+  const responses = await Promise.all([
+    agent.post(`/host/bookings/${booking._id}/confirm`),
+    agent.post(`/host/bookings/${booking._id}/confirm`),
+  ]);
+  assert.deepEqual(responses.map((response) => response.status).sort(), [302, 409]);
+  assert.equal((await Booking.findById(booking._id)).status, "confirmed");
 });
 
 test("booking creation rejects invalid dates, guest counts, and unavailable stays", async () => {

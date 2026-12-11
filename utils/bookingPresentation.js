@@ -43,6 +43,18 @@ function presentNumber(value, formatter = (number) => number.toLocaleString("en-
     : FALLBACKS.number;
 }
 
+function presentGuest(guest) {
+  const safeGuest = guest && typeof guest === "object" ? guest : {};
+  const text = (value, fallback) => (
+    typeof value === "string" && value.trim() ? value : fallback
+  );
+
+  return {
+    username: text(safeGuest.username, "Guest details unavailable"),
+    email: text(safeGuest.email, "Email unavailable"),
+  };
+}
+
 function presentBooking(booking) {
   const status = ["pending", "confirmed", "cancelled"].includes(booking.status)
     ? booking.status
@@ -59,6 +71,7 @@ function presentBooking(booking) {
     nightlyPrice: presentNumber(booking.nightlyPrice),
     totalPrice: presentNumber(booking.totalPrice),
     status,
+    guest: presentGuest(booking.guest),
   };
 }
 

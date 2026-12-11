@@ -27,6 +27,54 @@ module.exports.show = async (req, res) => {
   res.render("bookings/show", { booking: presentBooking(booking) });
 };
 
+module.exports.hostIndex = async (req, res) => {
+  const bookings = await Booking.find({ host: req.user._id })
+    .sort({ createdAt: -1 })
+    .populate("guest", "username email")
+    .lean();
+
+  res.render("hostBookings/index", { bookings: bookings.map(presentBooking) });
+};
+
+module.exports.showHostBooking = async (req, res) => {
+  const { bookingId } = req.params;
+  if (!mongoose.Types.ObjectId.isValid(bookingId)) {
+    throw new ExpressError("Booking not found", 404);
+  }
+
+  const booking = await Booking.findOne({ _id: bookingId, host: req.user._id })
+    .populate("guest", "username email")
+    .lean();
+  if (!booking) throw new ExpressError("Booking not found", 404);
+
+  res.render("hostBookings/show", { booking: presentBooking(booking) });
+};
+
+module.exports.confirmHostBooking = async (req, res) => {
+  const { bookingId } = req.params;
+  if (!mongoose.Types.ObjectId.isValid(bookingId)) {
+    throw new ExpressError("Booking not found", 404);
+  }
+
+  const ownedBooking = await Booking.findOne({ _id: bookingId, host: req.user._id })
+    .select("status")
+    .lean();
+  if (!ownedBooking) throw new ExpressError("Booking not found", 404);
+  if (ownedBooking.status !== "pending") {
+    throw new ExpressError("Only pending bookings can be confirmed.", 409);
+  }
+
+  const booking = await Booking.findOneAndUpdate(
+    { _id: bookingId, host: req.user._id, status: "pending" },
+    { $set: { status: "confirmed" } },
+    { returnDocument: "after" },
+  );
+  if (!booking) throw new ExpressError("Only pending bookings can be confirmed.", 409);
+
+  req.flash("success", "Booking confirmed!");
+  res.redirect(`/host/bookings/${bookingId}`);
+};
+
 module.exports.createBooking = async (req, res) => {
   const { id } = req.params;
   if (!mongoose.Types.ObjectId.isValid(id)) {
