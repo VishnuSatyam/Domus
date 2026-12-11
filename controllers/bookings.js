@@ -6,6 +6,14 @@ const ExpressError = require("../utils/ExpressError.js");
 const { createStay } = require("../utils/bookingDates.js");
 const { reservedNightFilter } = require("../utils/availability.js");
 
+module.exports.index = async (req, res) => {
+  const bookings = await Booking.find({ guest: req.user._id })
+    .sort({ createdAt: -1 })
+    .lean();
+
+  res.render("bookings/index", { bookings });
+};
+
 module.exports.createBooking = async (req, res) => {
   const { id } = req.params;
   if (!mongoose.Types.ObjectId.isValid(id)) {

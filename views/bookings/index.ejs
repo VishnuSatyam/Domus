@@ -1,0 +1,52 @@
+<% layout("layouts/boilerplate") %>
+
+<section class="booking-history">
+  <div class="d-flex justify-content-between align-items-center mb-4">
+    <div>
+      <h1 class="h2 mb-1">My Bookings</h1>
+      <p class="text-muted mb-0">Your reservation history, newest first.</p>
+    </div>
+    <a class="btn btn-outline-dark" href="/listings">Explore stays</a>
+  </div>
+
+  <% if (bookings.length === 0) { %>
+    <div class="booking-empty-state text-center border rounded-4 p-5">
+      <i class="bi bi-calendar2-heart fs-1" aria-hidden="true"></i>
+      <h2 class="h4 mt-3">No bookings yet</h2>
+      <p class="text-muted">When you reserve a stay, it will appear here.</p>
+      <a class="btn add-btn text-white" href="/listings">Find a place to stay</a>
+    </div>
+  <% } else { %>
+    <div class="row row-cols-1 row-cols-lg-2 g-4">
+      <% for (const booking of bookings) { %>
+        <% const statusClass = booking.status === "confirmed" ? "text-bg-success" : booking.status === "cancelled" ? "text-bg-secondary" : "text-bg-warning"; %>
+        <article class="col">
+          <div class="card booking-card h-100 border rounded-4 overflow-hidden">
+            <img src="<%= booking.listingSnapshot.imageUrl %>" class="booking-card-image" alt="<%= booking.listingSnapshot.title %>" />
+            <div class="card-body p-4">
+              <div class="d-flex justify-content-between align-items-start gap-3">
+                <div>
+                  <h2 class="h4 mb-1"><%= booking.listingSnapshot.title %></h2>
+                  <p class="text-muted mb-3"><%= booking.listingSnapshot.location %>, <%= booking.listingSnapshot.country %></p>
+                </div>
+                <span class="badge <%= statusClass %> text-capitalize"><%= booking.status %></span>
+              </div>
+              <dl class="row mb-0 booking-details">
+                <dt class="col-5">Check-in</dt>
+                <dd class="col-7"><time datetime="<%= booking.checkIn.toISOString() %>"><%= booking.checkIn.toISOString().slice(0, 10) %></time></dd>
+                <dt class="col-5">Check-out</dt>
+                <dd class="col-7"><time datetime="<%= booking.checkOut.toISOString() %>"><%= booking.checkOut.toISOString().slice(0, 10) %></time></dd>
+                <dt class="col-5">Guests</dt>
+                <dd class="col-7"><%= booking.guests %></dd>
+                <dt class="col-5">Total</dt>
+                <dd class="col-7 fw-semibold">&#8377;<%= booking.totalPrice.toLocaleString("en-IN") %></dd>
+                <dt class="col-5">Booked on</dt>
+                <dd class="col-7 mb-0"><time datetime="<%= booking.createdAt.toISOString() %>"><%= booking.createdAt.toISOString().slice(0, 10) %></time></dd>
+              </dl>
+            </div>
+          </div>
+        </article>
+      <% } %>
+    </div>
+  <% } %>
+</section>

@@ -83,7 +83,7 @@ app.use((req, res, next) => {
 });
 
 app.use("/listings", listingRouter);
-app.use("/listings", bookingRouter);
+app.use("/", bookingRouter);
 app.use("/listings", reviewRouter);
 app.use("/", userRouter);
 

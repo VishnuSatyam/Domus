@@ -17,8 +17,14 @@ const validateBooking = (req, res, next) => {
   next();
 };
 
+router.get(
+  "/bookings",
+  isLoggedIn("You must be logged in to view your bookings!"),
+  bookingsController.index,
+);
+
 router.post(
-  "/:id/bookings",
+  "/listings/:id/bookings",
   isLoggedIn("You must be logged in to create a booking!"),
   validateBooking,
   bookingsController.createBooking,

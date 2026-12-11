@@ -314,3 +314,27 @@ body{
 .f-info-social a {
     color: #222222;
 }
+
+/* booking history */
+.booking-card {
+    background: #fff;
+}
+
+.booking-card-image {
+    width: 100%;
+    height: 14rem;
+    object-fit: cover;
+}
+
+.booking-details dt {
+    color: #717171;
+    font-weight: 600;
+}
+
+.booking-details dd {
+    color: #222;
+}
+
+.booking-empty-state {
+    background: #fafafa;
+}

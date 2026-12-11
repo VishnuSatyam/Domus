@@ -308,6 +308,53 @@ test("authenticated guests can create a booking with server-calculated reservati
   );
 });
 
+test("guests see only their snapshot-based bookings ordered newest first", async () => {
+  const host = await createUser("host");
+  const guest = await createUser("guest");
+  const otherGuest = await createUser("other-guest");
+  const listing = await createListing(host, { title: "Current listing title", location: "Goa", country: "India" });
+  const olderBooking = await Booking.create({
+    listing: listing._id, guest: guest._id, host: host._id,
+    checkIn: new Date("2027-06-10T00:00:00.000Z"), checkOut: new Date("2027-06-12T00:00:00.000Z"),
+    guests: 2, nightlyPrice: 1200, nights: 2, totalPrice: 2400,
+    listingSnapshot: { title: "Older snapshot stay", location: "Old Goa", country: "India", imageUrl: "https://example.test/older.jpg" },
+  });
+  const newerBooking = await Booking.create({
+    listing: listing._id, guest: guest._id, host: host._id,
+    checkIn: new Date("2027-07-10T00:00:00.000Z"), checkOut: new Date("2027-07-13T00:00:00.000Z"),
+    guests: 3, nightlyPrice: 1500, nights: 3, totalPrice: 4500, status: "confirmed",
+    listingSnapshot: { title: "Newer snapshot stay", location: "Panaji", country: "India", imageUrl: "https://example.test/newer.jpg" },
+  });
+  await Booking.create({
+    listing: listing._id, guest: otherGuest._id, host: host._id,
+    checkIn: new Date("2027-08-10T00:00:00.000Z"), checkOut: new Date("2027-08-11T00:00:00.000Z"),
+    guests: 1, nightlyPrice: 1200, nights: 1, totalPrice: 1200,
+    listingSnapshot: { title: "Other guest stay", location: "Delhi", country: "India", imageUrl: "https://example.test/other.jpg" },
+  });
+  await Booking.collection.updateOne({ _id: olderBooking._id }, { $set: { createdAt: new Date("2027-01-01T00:00:00.000Z") } });
+  await Booking.collection.updateOne({ _id: newerBooking._id }, { $set: { createdAt: new Date("2027-02-01T00:00:00.000Z") } });
+  await Listing.updateOne({ _id: listing._id }, { $set: { title: "Changed listing title" } });
+
+  const response = await (await login("guest")).get("/bookings").expect(200);
+  assert.match(response.text, /Newer snapshot stay/);
+  assert.match(response.text, /Panaji, India/);
+  assert.match(response.text, /2027-07-10/);
+  assert.match(response.text, /&#8377;4,500/);
+  assert.match(response.text, /confirmed/);
+  assert.match(response.text, /2027-02-01/);
+  assert.match(response.text, /Older snapshot stay/);
+  assert.doesNotMatch(response.text, /Other guest stay/);
+  assert.doesNotMatch(response.text, /Changed listing title/);
+  assert.ok(response.text.indexOf("Newer snapshot stay") < response.text.indexOf("Older snapshot stay"));
+});
+
+test("booking history shows an empty state and requires authentication", async () => {
+  await request(app).get("/bookings").expect(302);
+  await createUser("guest");
+  const response = await (await login("guest")).get("/bookings").expect(200);
+  assert.match(response.text, /No bookings yet/);
+});
+
 test("booking creation rejects invalid dates, guest counts, and unavailable stays", async () => {
   const host = await createUser("host");
   await createUser("guest");
