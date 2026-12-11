@@ -29,6 +29,12 @@ router.get(
   bookingsController.show,
 );
 
+router.post(
+  "/bookings/:bookingId/cancel",
+  isLoggedIn("You must be logged in to manage bookings!"),
+  bookingsController.cancelGuestBooking,
+);
+
 router.get(
   "/host/bookings",
   isLoggedIn("You must be logged in to view reservations!"),
@@ -45,6 +51,12 @@ router.post(
   "/host/bookings/:bookingId/confirm",
   isLoggedIn("You must be logged in to manage reservations!"),
   bookingsController.confirmHostBooking,
+);
+
+router.post(
+  "/host/bookings/:bookingId/cancel",
+  isLoggedIn("You must be logged in to manage reservations!"),
+  bookingsController.cancelHostBooking,
 );
 
 router.post(

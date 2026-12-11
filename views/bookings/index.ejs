@@ -47,7 +47,14 @@
                 <dt class="col-5">Booked on</dt>
                 <dd class="col-7 mb-0"><% if (booking.createdAt.iso) { %><time datetime="<%= booking.createdAt.iso %>"><%= booking.createdAt.label %></time><% } else { %><%= booking.createdAt.label %><% } %></dd>
               </dl>
-              <a class="btn btn-outline-dark btn-sm mt-3" href="/bookings/<%= booking.id %>">View booking</a>
+              <div class="d-flex gap-2 mt-3">
+                <a class="btn btn-outline-dark btn-sm" href="/bookings/<%= booking.id %>">View booking</a>
+                <% if (["pending", "confirmed"].includes(booking.status)) { %>
+                  <form action="/bookings/<%= booking.id %>/cancel" method="POST" onsubmit="return confirm('Cancel this booking and release the reserved dates?');">
+                    <button class="btn btn-outline-danger btn-sm">Cancel</button>
+                  </form>
+                <% } %>
+              </div>
             </div>
           </div>
         </article>

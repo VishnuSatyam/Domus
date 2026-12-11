@@ -53,6 +53,11 @@
                     <button class="btn add-btn btn-sm text-white">Confirm</button>
                   </form>
                 <% } %>
+                <% if (["pending", "confirmed"].includes(booking.status)) { %>
+                  <form action="/host/bookings/<%= booking.id %>/cancel" method="POST" onsubmit="return confirm('Cancel this reservation and release the reserved dates?');">
+                    <button class="btn btn-outline-danger btn-sm">Cancel</button>
+                  </form>
+                <% } %>
               </div>
             </div>
           </div>

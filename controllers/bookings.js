@@ -6,6 +6,7 @@ const ExpressError = require("../utils/ExpressError.js");
 const { createStay } = require("../utils/bookingDates.js");
 const { reservedNightFilter } = require("../utils/availability.js");
 const { presentBooking } = require("../utils/bookingPresentation.js");
+const { cancelBooking } = require("../utils/cancelBooking.js");
 
 module.exports.index = async (req, res) => {
   const bookings = await Booking.find({ guest: req.user._id })
@@ -72,6 +73,30 @@ module.exports.confirmHostBooking = async (req, res) => {
   if (!booking) throw new ExpressError("Only pending bookings can be confirmed.", 409);
 
   req.flash("success", "Booking confirmed!");
+  res.redirect(`/host/bookings/${bookingId}`);
+};
+
+module.exports.cancelGuestBooking = async (req, res) => {
+  const { bookingId } = req.params;
+  await cancelBooking({
+    bookingId,
+    ownershipField: "guest",
+    ownerId: req.user._id,
+  });
+
+  req.flash("success", "Booking cancelled and dates released.");
+  res.redirect(`/bookings/${bookingId}`);
+};
+
+module.exports.cancelHostBooking = async (req, res) => {
+  const { bookingId } = req.params;
+  await cancelBooking({
+    bookingId,
+    ownershipField: "host",
+    ownerId: req.user._id,
+  });
+
+  req.flash("success", "Booking cancelled and dates released.");
   res.redirect(`/host/bookings/${bookingId}`);
 };
 

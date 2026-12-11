@@ -564,6 +564,168 @@ test("concurrent host confirmation requests permit only one pending transition",
   assert.equal((await Booking.findById(booking._id)).status, "confirmed");
 });
 
+test("guests can cancel their own pending and confirmed bookings and release only their nights", async () => {
+  const host = await createUser("host");
+  const guest = await createUser("guest");
+  const otherGuest = await createUser("other-guest");
+  const listing = await createListing(host);
+  const pending = await reserveNights({ host, guest, listing, checkIn: "2027-12-10", checkOut: "2027-12-12" });
+  const otherBooking = await reserveNights({ host, guest: otherGuest, listing, checkIn: "2027-12-15", checkOut: "2027-12-17" });
+  const agent = await login("guest");
+
+  const beforeCancellation = await agent.get(`/bookings/${pending._id}`).expect(200);
+  assert.match(beforeCancellation.text, new RegExp(`/bookings/${pending._id}/cancel`));
+  await agent.post(`/bookings/${pending._id}/cancel`).expect(302);
+  assert.equal((await Booking.findById(pending._id)).status, "cancelled");
+  assert.equal(await ReservedNight.countDocuments({ booking: pending._id }), 0);
+  assert.equal(await ReservedNight.countDocuments({ booking: otherBooking._id }), 2);
+  const afterCancellation = await agent.get(`/bookings/${pending._id}`).expect(200);
+  assert.doesNotMatch(afterCancellation.text, new RegExp(`/bookings/${pending._id}/cancel`));
+  await agent.post(`/bookings/${pending._id}/cancel`).expect(409);
+
+  const confirmed = await reserveNights({ host, guest, listing, checkIn: "2027-12-20", checkOut: "2027-12-22" });
+  const hostAgent = await login("host");
+  await hostAgent.post(`/host/bookings/${confirmed._id}/confirm`).expect(302);
+  await agent.post(`/bookings/${confirmed._id}/cancel`).expect(302);
+  assert.equal((await Booking.findById(confirmed._id)).status, "cancelled");
+  assert.equal(await ReservedNight.countDocuments({ booking: confirmed._id }), 0);
+});
+
+test("hosts can cancel their own pending and confirmed reservations", async () => {
+  const host = await createUser("host");
+  const guest = await createUser("guest");
+  const listing = await createListing(host);
+  const pending = await reserveNights({ host, guest, listing, checkIn: "2028-01-10", checkOut: "2028-01-12" });
+  const confirmed = await reserveNights({ host, guest, listing, checkIn: "2028-01-15", checkOut: "2028-01-17" });
+  const agent = await login("host");
+
+  const dashboard = await agent.get("/host/bookings").expect(200);
+  assert.match(dashboard.text, new RegExp(`/host/bookings/${pending._id}/cancel`));
+  await agent.post(`/host/bookings/${pending._id}/cancel`).expect(302);
+  await agent.post(`/host/bookings/${confirmed._id}/confirm`).expect(302);
+  await agent.post(`/host/bookings/${confirmed._id}/cancel`).expect(302);
+  assert.equal((await Booking.findById(pending._id)).status, "cancelled");
+  assert.equal((await Booking.findById(confirmed._id)).status, "cancelled");
+  assert.equal(await ReservedNight.countDocuments({ booking: pending._id }), 0);
+  assert.equal(await ReservedNight.countDocuments({ booking: confirmed._id }), 0);
+  const cancelledDetails = await agent.get(`/host/bookings/${confirmed._id}`).expect(200);
+  assert.doesNotMatch(cancelledDetails.text, new RegExp(`/host/bookings/${confirmed._id}/cancel`));
+});
+
+test("cancellation hides booking existence, rejects invalid states, and requires authentication", async () => {
+  const host = await createUser("host");
+  const otherHost = await createUser("other-host");
+  const guest = await createUser("guest");
+  const otherGuest = await createUser("other-guest");
+  const listing = await createListing(host);
+  const booking = await reserveNights({ host, guest, listing, checkIn: "2028-02-10", checkOut: "2028-02-12" });
+  const guestAgent = await login("guest");
+  const otherGuestAgent = await login("other-guest");
+  const otherHostAgent = await login("other-host");
+
+  await otherGuestAgent.post(`/bookings/${booking._id}/cancel`).expect(404);
+  await otherHostAgent.post(`/host/bookings/${booking._id}/cancel`).expect(404);
+  await guestAgent.post("/bookings/not-an-object-id/cancel").expect(404);
+  await guestAgent.post(`/bookings/${new mongoose.Types.ObjectId()}/cancel`).expect(404);
+  const unauthenticated = await request(app).post(`/bookings/${booking._id}/cancel`).expect(302);
+  assert.equal(unauthenticated.headers.location, "/login");
+  const unauthenticatedHost = await request(app).post(`/host/bookings/${booking._id}/cancel`).expect(302);
+  assert.equal(unauthenticatedHost.headers.location, "/login");
+
+  const unexpectedId = new mongoose.Types.ObjectId();
+  await Booking.collection.insertOne({
+    _id: unexpectedId,
+    listing: listing._id,
+    guest: guest._id,
+    host: host._id,
+    checkIn: new Date("2028-02-20T00:00:00.000Z"),
+    checkOut: new Date("2028-02-21T00:00:00.000Z"),
+    guests: 1,
+    nightlyPrice: 1200,
+    nights: 1,
+    totalPrice: 1200,
+    status: "unexpected",
+    listingSnapshot: { title: "Legacy stay", location: "Goa", country: "India", imageUrl: "https://example.test/legacy.jpg" },
+    createdAt: new Date(),
+  });
+  await guestAgent.post(`/bookings/${unexpectedId}/cancel`).expect(409);
+});
+
+test("cancellation is transactional, concurrent-safe, and releases dates for new bookings", async () => {
+  const host = await createUser("host");
+  const guest = await createUser("guest");
+  const newGuest = await createUser("new-guest");
+  const listing = await createListing(host);
+  const rollbackBooking = await reserveNights({ host, guest, listing, checkIn: "2028-03-10", checkOut: "2028-03-12" });
+  const guestAgent = await login("guest");
+  const originalDeleteMany = ReservedNight.deleteMany;
+  ReservedNight.deleteMany = async () => { throw new Error("forced cancellation delete failure"); };
+  try {
+    await guestAgent.post(`/bookings/${rollbackBooking._id}/cancel`).expect(500);
+  } finally {
+    ReservedNight.deleteMany = originalDeleteMany;
+  }
+  assert.equal((await Booking.findById(rollbackBooking._id)).status, "pending");
+  assert.equal(await ReservedNight.countDocuments({ booking: rollbackBooking._id }), 2);
+
+  const concurrentBooking = await reserveNights({ host, guest, listing, checkIn: "2028-03-15", checkOut: "2028-03-17" });
+  const responses = await Promise.all([
+    guestAgent.post(`/bookings/${concurrentBooking._id}/cancel`),
+    guestAgent.post(`/bookings/${concurrentBooking._id}/cancel`),
+  ]);
+  assert.deepEqual(responses.map((response) => response.status).sort(), [302, 409]);
+  assert.equal((await Booking.findById(concurrentBooking._id)).status, "cancelled");
+  assert.equal(await ReservedNight.countDocuments({ booking: concurrentBooking._id }), 0);
+
+  const raceBooking = await reserveNights({ host, guest, listing, checkIn: "2028-03-20", checkOut: "2028-03-22" });
+  const hostAgent = await login("host");
+  const transitionResponses = await Promise.all([
+    guestAgent.post(`/bookings/${raceBooking._id}/cancel`),
+    hostAgent.post(`/host/bookings/${raceBooking._id}/confirm`),
+  ]);
+  assert.ok(transitionResponses.every((response) => [302, 409].includes(response.status)));
+  const racedBooking = await Booking.findById(raceBooking._id);
+  assert.ok(["confirmed", "cancelled"].includes(racedBooking.status));
+  assert.equal(
+    await ReservedNight.countDocuments({ booking: raceBooking._id }),
+    racedBooking.status === "cancelled" ? 0 : 2,
+  );
+
+  const availabilityRaceBooking = await reserveNights({ host, guest, listing, checkIn: "2028-04-01", checkOut: "2028-04-03" });
+  const newGuestAgent = await login("new-guest");
+  const [cancellationResponse, newBookingResponse] = await Promise.all([
+    guestAgent.post(`/bookings/${availabilityRaceBooking._id}/cancel`),
+    newGuestAgent.post(`/listings/${listing._id}/bookings`).type("form").send({
+      booking: { checkIn: "2028-04-01", checkOut: "2028-04-03", guests: 1 },
+    }),
+  ]);
+  assert.equal(cancellationResponse.status, 302);
+  assert.ok([302, 409].includes(newBookingResponse.status));
+  assert.equal((await Booking.findById(availabilityRaceBooking._id)).status, "cancelled");
+  let occupiedNights = await ReservedNight.countDocuments({
+    listing: listing._id,
+    night: { $gte: new Date("2028-04-01T00:00:00.000Z"), $lt: new Date("2028-04-03T00:00:00.000Z") },
+  });
+  assert.ok([0, 2].includes(occupiedNights));
+  if (newBookingResponse.status === 409) {
+    await newGuestAgent.post(`/listings/${listing._id}/bookings`).type("form").send({
+      booking: { checkIn: "2028-04-01", checkOut: "2028-04-03", guests: 1 },
+    }).expect(302);
+    occupiedNights = await ReservedNight.countDocuments({
+      listing: listing._id,
+      night: { $gte: new Date("2028-04-01T00:00:00.000Z"), $lt: new Date("2028-04-03T00:00:00.000Z") },
+    });
+  }
+  assert.equal(occupiedNights, 2);
+
+  const releasedBooking = await reserveNights({ host, guest, listing, checkIn: "2028-04-10", checkOut: "2028-04-12" });
+  await guestAgent.post(`/bookings/${releasedBooking._id}/cancel`).expect(302);
+  await newGuestAgent.post(`/listings/${listing._id}/bookings`).type("form").send({
+    booking: { checkIn: "2028-04-10", checkOut: "2028-04-12", guests: 1 },
+  }).expect(302);
+  assert.equal(await ReservedNight.countDocuments({ listing: listing._id, night: { $gte: new Date("2028-04-10T00:00:00.000Z"), $lt: new Date("2028-04-12T00:00:00.000Z") } }), 2);
+});
+
 test("booking creation rejects invalid dates, guest counts, and unavailable stays", async () => {
   const host = await createUser("host");
   await createUser("guest");

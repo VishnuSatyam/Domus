@@ -58,7 +58,7 @@ function presentGuest(guest) {
 function presentBooking(booking) {
   const status = ["pending", "confirmed", "cancelled"].includes(booking.status)
     ? booking.status
-    : "pending";
+    : "unknown";
 
   return {
     id: booking._id ? booking._id.toString() : "",
