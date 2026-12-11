@@ -339,20 +339,96 @@ test("guests see only their snapshot-based bookings ordered newest first", async
   assert.match(response.text, /Newer snapshot stay/);
   assert.match(response.text, /Panaji, India/);
   assert.match(response.text, /2027-07-10/);
-  assert.match(response.text, /&#8377;4,500/);
+  assert.match(response.text, /₹4,500/);
   assert.match(response.text, /confirmed/);
   assert.match(response.text, /2027-02-01/);
   assert.match(response.text, /Older snapshot stay/);
   assert.doesNotMatch(response.text, /Other guest stay/);
   assert.doesNotMatch(response.text, /Changed listing title/);
   assert.ok(response.text.indexOf("Newer snapshot stay") < response.text.indexOf("Older snapshot stay"));
+  assert.match(response.text, new RegExp(`/bookings/${newerBooking._id}`));
 });
 
 test("booking history shows an empty state and requires authentication", async () => {
-  await request(app).get("/bookings").expect(302);
+  const unauthenticated = await request(app).get("/bookings").expect(302);
+  assert.equal(unauthenticated.headers.location, "/login");
   await createUser("guest");
   const response = await (await login("guest")).get("/bookings").expect(200);
   assert.match(response.text, /No bookings yet/);
+});
+
+test("booking history and details safely render legacy records with missing snapshot data", async () => {
+  const host = await createUser("host");
+  const guest = await createUser("guest");
+  const listing = await createListing(host);
+  const bookingId = new mongoose.Types.ObjectId();
+  await Booking.collection.insertOne({
+    _id: bookingId,
+    listing: listing._id,
+    guest: guest._id,
+    host: host._id,
+    checkIn: "not-a-date",
+    checkOut: null,
+    guests: 1,
+    nightlyPrice: 1200,
+    nights: 1,
+    totalPrice: 1200,
+    status: "pending",
+    createdAt: "not-a-date",
+  });
+
+  const agent = await login("guest");
+  for (const route of ["/bookings", `/bookings/${bookingId}`]) {
+    const response = await agent.get(route).expect(200);
+    assert.match(response.text, /Listing details unavailable/);
+    assert.match(response.text, /Location unavailable, Country unavailable/);
+    assert.match(response.text, /Image unavailable/);
+    assert.match(response.text, /Date unavailable/);
+  }
+});
+
+test("guests can view only their own booking details from immutable snapshots", async () => {
+  const host = await createUser("host");
+  const guest = await createUser("guest");
+  const otherGuest = await createUser("other-guest");
+  const listing = await createListing(host, { title: "Current title", price: 9999 });
+  const booking = await Booking.create({
+    listing: listing._id,
+    guest: guest._id,
+    host: host._id,
+    checkIn: new Date("2027-09-10T00:00:00.000Z"),
+    checkOut: new Date("2027-09-13T00:00:00.000Z"),
+    guests: 2,
+    nightlyPrice: 1800,
+    nights: 3,
+    totalPrice: 5400,
+    status: "confirmed",
+    listingSnapshot: { title: "Snapshot title", location: "Udaipur", country: "India", imageUrl: "https://example.test/snapshot.jpg" },
+  });
+  await Listing.updateOne({ _id: listing._id }, { $set: { title: "Changed title", location: "Changed location" } });
+
+  const guestAgent = await login("guest");
+  const response = await guestAgent.get(`/bookings/${booking._id}`).expect(200);
+  assert.match(response.text, new RegExp(booking._id.toString()));
+  assert.match(response.text, /Snapshot title/);
+  assert.match(response.text, /Udaipur, India/);
+  assert.match(response.text, /2027-09-10/);
+  assert.match(response.text, /2027-09-13/);
+  assert.match(response.text, /<dt class="col-sm-4">Nights<\/dt>\s*<dd class="col-sm-8">3<\/dd>/);
+  assert.match(response.text, /<dt class="col-sm-4">Guests<\/dt>\s*<dd class="col-sm-8">2<\/dd>/);
+  assert.match(response.text, /₹1,800/);
+  assert.match(response.text, /₹5,400/);
+  assert.match(response.text, /confirmed/);
+  assert.doesNotMatch(response.text, /Changed title/);
+
+  const otherAgent = await login("other-guest");
+  const forbidden = await otherAgent.get(`/bookings/${booking._id}`).expect(404);
+  assert.doesNotMatch(forbidden.text, /Snapshot title/);
+  await guestAgent.get("/bookings/not-an-object-id").expect(404);
+  await guestAgent.get(`/bookings/${new mongoose.Types.ObjectId()}`).expect(404);
+
+  const unauthenticated = await request(app).get(`/bookings/${booking._id}`).expect(302);
+  assert.equal(unauthenticated.headers.location, "/login");
 });
 
 test("booking creation rejects invalid dates, guest counts, and unavailable stays", async () => {

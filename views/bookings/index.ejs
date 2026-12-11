@@ -22,27 +22,32 @@
         <% const statusClass = booking.status === "confirmed" ? "text-bg-success" : booking.status === "cancelled" ? "text-bg-secondary" : "text-bg-warning"; %>
         <article class="col">
           <div class="card booking-card h-100 border rounded-4 overflow-hidden">
-            <img src="<%= booking.listingSnapshot.imageUrl %>" class="booking-card-image" alt="<%= booking.listingSnapshot.title %>" />
+            <% if (booking.snapshot.imageUrl) { %>
+              <img src="<%= booking.snapshot.imageUrl %>" class="booking-card-image" alt="<%= booking.snapshot.title %>" />
+            <% } else { %>
+              <div class="booking-card-image booking-image-fallback d-flex align-items-center justify-content-center text-muted"><i class="bi bi-image" aria-hidden="true"></i><span class="visually-hidden">Image unavailable</span></div>
+            <% } %>
             <div class="card-body p-4">
               <div class="d-flex justify-content-between align-items-start gap-3">
                 <div>
-                  <h2 class="h4 mb-1"><%= booking.listingSnapshot.title %></h2>
-                  <p class="text-muted mb-3"><%= booking.listingSnapshot.location %>, <%= booking.listingSnapshot.country %></p>
+                  <h2 class="h4 mb-1"><%= booking.snapshot.title %></h2>
+                  <p class="text-muted mb-3"><%= booking.snapshot.location %>, <%= booking.snapshot.country %></p>
                 </div>
                 <span class="badge <%= statusClass %> text-capitalize"><%= booking.status %></span>
               </div>
               <dl class="row mb-0 booking-details">
                 <dt class="col-5">Check-in</dt>
-                <dd class="col-7"><time datetime="<%= booking.checkIn.toISOString() %>"><%= booking.checkIn.toISOString().slice(0, 10) %></time></dd>
+                <dd class="col-7"><% if (booking.checkIn.iso) { %><time datetime="<%= booking.checkIn.iso %>"><%= booking.checkIn.label %></time><% } else { %><%= booking.checkIn.label %><% } %></dd>
                 <dt class="col-5">Check-out</dt>
-                <dd class="col-7"><time datetime="<%= booking.checkOut.toISOString() %>"><%= booking.checkOut.toISOString().slice(0, 10) %></time></dd>
+                <dd class="col-7"><% if (booking.checkOut.iso) { %><time datetime="<%= booking.checkOut.iso %>"><%= booking.checkOut.label %></time><% } else { %><%= booking.checkOut.label %><% } %></dd>
                 <dt class="col-5">Guests</dt>
                 <dd class="col-7"><%= booking.guests %></dd>
                 <dt class="col-5">Total</dt>
-                <dd class="col-7 fw-semibold">&#8377;<%= booking.totalPrice.toLocaleString("en-IN") %></dd>
+                <dd class="col-7 fw-semibold"><%= booking.totalPrice === "Unavailable" ? booking.totalPrice : `₹${booking.totalPrice}` %></dd>
                 <dt class="col-5">Booked on</dt>
-                <dd class="col-7 mb-0"><time datetime="<%= booking.createdAt.toISOString() %>"><%= booking.createdAt.toISOString().slice(0, 10) %></time></dd>
+                <dd class="col-7 mb-0"><% if (booking.createdAt.iso) { %><time datetime="<%= booking.createdAt.iso %>"><%= booking.createdAt.label %></time><% } else { %><%= booking.createdAt.label %><% } %></dd>
               </dl>
+              <a class="btn btn-outline-dark btn-sm mt-3" href="/bookings/<%= booking.id %>">View booking</a>
             </div>
           </div>
         </article>

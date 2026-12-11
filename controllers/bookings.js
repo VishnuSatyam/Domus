@@ -5,13 +5,26 @@ const ReservedNight = require("../models/reservedNight.js");
 const ExpressError = require("../utils/ExpressError.js");
 const { createStay } = require("../utils/bookingDates.js");
 const { reservedNightFilter } = require("../utils/availability.js");
+const { presentBooking } = require("../utils/bookingPresentation.js");
 
 module.exports.index = async (req, res) => {
   const bookings = await Booking.find({ guest: req.user._id })
     .sort({ createdAt: -1 })
     .lean();
 
-  res.render("bookings/index", { bookings });
+  res.render("bookings/index", { bookings: bookings.map(presentBooking) });
+};
+
+module.exports.show = async (req, res) => {
+  const { bookingId } = req.params;
+  if (!mongoose.Types.ObjectId.isValid(bookingId)) {
+    throw new ExpressError("Booking not found", 404);
+  }
+
+  const booking = await Booking.findOne({ _id: bookingId, guest: req.user._id }).lean();
+  if (!booking) throw new ExpressError("Booking not found", 404);
+
+  res.render("bookings/show", { booking: presentBooking(booking) });
 };
 
 module.exports.createBooking = async (req, res) => {

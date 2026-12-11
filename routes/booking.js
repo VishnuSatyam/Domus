@@ -23,6 +23,12 @@ router.get(
   bookingsController.index,
 );
 
+router.get(
+  "/bookings/:bookingId",
+  isLoggedIn("You must be logged in to view your booking!"),
+  bookingsController.show,
+);
+
 router.post(
   "/listings/:id/bookings",
   isLoggedIn("You must be logged in to create a booking!"),

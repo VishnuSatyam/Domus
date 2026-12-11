@@ -326,6 +326,17 @@ body{
     object-fit: cover;
 }
 
+.booking-details-image {
+    width: 100%;
+    height: min(25rem, 50vw);
+    object-fit: cover;
+}
+
+.booking-image-fallback {
+    background: #f2f2f2;
+    font-size: 2rem;
+}
+
 .booking-details dt {
     color: #717171;
     font-weight: 600;
