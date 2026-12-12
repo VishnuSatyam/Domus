@@ -6,7 +6,12 @@ const userSchema = new Schema({
   email: {
     type: String,
     required: true,
+    trim: true,
+    lowercase: true,
+    index: true,
   },
+  emailVerified: { type: Boolean, default: false, required: true },
+  emailVerifiedAt: Date,
 });
 
 userSchema.plugin(passportLocalMongoose);

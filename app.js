@@ -21,10 +21,18 @@ const listingRouter = require("./routes/listing.js");
 const bookingRouter = require("./routes/booking.js");
 const reviewRouter = require("./routes/review.js");
 const userRouter = require("./routes/user.js");
+const homeController = require("./controllers/home.js");
 
 app.set("view engine", "ejs");
 
 app.set("views", path.join(__dirname, "views"));
+app.disable("x-powered-by");
+app.use((req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("X-Frame-Options", "DENY");
+  next();
+});
 app.use(express.urlencoded({ extended: true }));
 app.use(methodOverride("_method"));
 app.use(express.static(path.join(__dirname, "public")));
@@ -58,12 +66,6 @@ const sessionOptions = {
 
 if (process.env.NODE_ENV === "production") app.set("trust proxy", 1);
 
-app.get("/", (req, res) => {
-    res.redirect("/listings");
-});
-
-
-
 app.use(session({ ...sessionOptions, store }));
 app.use(flash());
 
@@ -81,6 +83,8 @@ app.use((req, res, next) => {
   res.locals.activeCategory = "all";
   next();
 });
+
+app.get("/", homeController.index);
 
 app.use("/listings", listingRouter);
 app.use("/", bookingRouter);

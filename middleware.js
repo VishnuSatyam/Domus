@@ -11,6 +11,15 @@ module.exports.isLoggedIn = (message) => (req, res, next) => {
     next();
 };
 
+module.exports.isVerified = (message = "Please verify your email to continue.") => (req, res, next) => {
+    if (!req.user || !req.user.emailVerified) {
+        req.flash("error", message);
+        req.session.redirectUrl = req.originalUrl;
+        return res.redirect("/verify-email");
+    }
+    next();
+};
+
 module.exports.saveRedirectUrl = (req, res, next) => {
     if (req.session.redirectUrl) {
         res.locals.redirectUrl = req.session.redirectUrl;

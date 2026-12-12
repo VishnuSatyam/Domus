@@ -20,4 +20,7 @@ router.route("/login")
   );
 
 router.route("/logout").get(usersController.logout);
+router.get("/verify-email", usersController.renderVerifyEmail);
+router.post("/verify-email/request", usersController.requestOtp);
+router.post("/verify-email", usersController.verifyOtp);
 module.exports = router;

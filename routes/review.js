@@ -2,7 +2,7 @@ const express = require("express");
 const router = express.Router();
 const { reviewSchema } = require("../schema.js");
 const ExpressError = require("../utils/ExpressError.js");
-const { isLoggedIn, isReviewAuthor } = require("../middleware.js");
+const { isLoggedIn, isVerified, isReviewAuthor } = require("../middleware.js");
 const reviewsController = require("../controllers/reviews.js");
 
 const validateReview = (req, res, next) => {
@@ -23,12 +23,14 @@ const validateReview = (req, res, next) => {
 
 router.route("/:id/reviews").post(
   isLoggedIn("You must be logged in to create a review!"),
+  isVerified(),
   validateReview,
   reviewsController.createReview,
 );
 
 router.route("/:id/reviews/:reviewId").delete(
   isLoggedIn("You must be logged in to delete a review!"),
+  isVerified(),
   isReviewAuthor,
   reviewsController.destroyReview,
 );

@@ -20,7 +20,7 @@ let User;
 const listingData = { title: "Quiet apartment", description: "A calm, comfortable place to stay.", price: 1200, country: "India", location: "Goa" };
 
 async function createUser(username) {
-  return User.register(new User({ username, email: `${username}@example.test` }), "password123");
+  return User.register(new User({ username, email: `${username}@example.test`, emailVerified: true, emailVerifiedAt: new Date() }), "password123");
 }
 
 async function login(username) {
@@ -128,6 +128,25 @@ after(async () => {
   await app.locals.sessionStore.close();
   await mongoose.disconnect();
   await mongoServer.stop();
+});
+
+test("homepage renders branded discovery content from listings", async () => {
+  const host = await createUser("host");
+  await createListing(host, { title: "Homepage villa" });
+  const response = await request(app).get("/").expect(200);
+  assert.match(response.text, /Find your next place to feel at home/);
+  assert.match(response.text, /Homepage villa/);
+});
+
+test("booking endpoint accepts the URL-encoded payload used by the booking interface", async () => {
+  const host = await createUser("host");
+  await createUser("guest");
+  const listing = await createListing(host);
+  const agent = await login("guest");
+  await agent.post(`/listings/${listing._id}/bookings`)
+    .set("Content-Type", "application/x-www-form-urlencoded;charset=UTF-8")
+    .send("booking%5BcheckIn%5D=2027-06-10&booking%5BcheckOut%5D=2027-06-12&booking%5Bguests%5D=1")
+    .expect(302);
 });
 
 test("payment attempts persist valid auditable Razorpay payment data", async () => {

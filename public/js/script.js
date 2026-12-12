@@ -62,7 +62,8 @@
     try {
       var response = await fetch(bookingForm.action, {
         method: "POST",
-        body: new FormData(bookingForm),
+        body: new URLSearchParams(new FormData(bookingForm)),
+        headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
         credentials: "same-origin",
       });
 

@@ -2,7 +2,7 @@ const express = require("express");
 const router = express.Router();
 const { listingSchema } = require("../schema.js");
 const ExpressError = require("../utils/ExpressError.js");
-const {isLoggedIn, isOwner} = require("../middleware.js");
+const {isLoggedIn, isVerified, isOwner} = require("../middleware.js");
 const listingController = require("../controllers/listing.js");
 const multer  = require('multer')
 const { storage } = require("../cloudconfig.js");
@@ -33,6 +33,7 @@ router
   .get(listingController.index)
   .post(
     isLoggedIn("You must be logged in to create a listing!"),
+    isVerified(),
     upload.single("listing[image]"),
     validateListing,
     listingController.createListing
@@ -42,6 +43,7 @@ router
 router.get(
   "/new",
   isLoggedIn("You must be logged in to create a listing!"),
+  isVerified(),
   listingController.renderNewForm,
 );
 
@@ -49,6 +51,7 @@ router.route("/:id")
   .get(listingController.showListing)
   .put(
     isLoggedIn("You must be logged in to edit a listing!"),
+    isVerified(),
     isOwner,
     upload.single("listing[image]"),
     validateListing,
@@ -56,6 +59,7 @@ router.route("/:id")
   )
   .delete(
     isLoggedIn("You must be logged in to delete a listing!"),
+    isVerified(),
     isOwner,
     listingController.destroyListing,
   );
@@ -64,6 +68,7 @@ router.route("/:id")
 router.get(
   "/:id/edit",
   isLoggedIn("You must be logged in to edit a listing!"),
+  isVerified(),
   isOwner,
   listingController.renderEditForm,
 );

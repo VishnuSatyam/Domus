@@ -17,6 +17,8 @@ body{
 .site-header + .container {
     padding-top: 2.25rem;
 }
+.hero { background: linear-gradient(135deg, #f7e7eb, #f7f2ec); min-height: 20rem; display: flex; flex-direction: column; justify-content: center; }
+.hero h1 { max-width: 42rem; font-size: clamp(2.3rem, 5vw, 4.5rem); letter-spacing: -.06em; }
 
 .site-header .navbar {
     min-height: 10.75rem;
