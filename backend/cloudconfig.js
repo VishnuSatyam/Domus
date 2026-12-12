@@ -1,6 +1,6 @@
 const cloudinary = require('cloudinary').v2;
-const { CloudinaryStorage } = require('multer-storage-cloudinary');
 const multer = require("multer");
+const createCloudinaryStorage = require("./utils/cloudinaryStorage.js");
 
 cloudinary.config({
   cloud_name: process.env.CLOUD_NAME,
@@ -11,12 +11,9 @@ cloudinary.config({
 
 const storage = process.env.NODE_ENV === "test"
   ? multer.memoryStorage()
-  : new CloudinaryStorage({
-    cloudinary,
-    params: {
-      folder: "domus_DEV",
-      allowed_formats: ["png", "jpg", "jpeg"],
-    },
+  : createCloudinaryStorage(cloudinary, {
+    folder: "domus_DEV",
+    allowed_formats: ["png", "jpg", "jpeg"],
   });
 
 

@@ -33,7 +33,7 @@ Domus (Latin for "home") is a property rental platform built with a React market
 | Database | MongoDB Atlas (via [Mongoose](https://mongoosejs.com/)) |
 | Auth | [Passport.js](https://www.passportjs.org/) (local strategy) + [passport-local-mongoose](https://www.npmjs.com/package/passport-local-mongoose) |
 | Sessions | [express-session](https://www.npmjs.com/package/express-session) with [connect-mongo](https://www.npmjs.com/package/connect-mongo) session store |
-| Image storage | [Cloudinary](https://cloudinary.com/) via [Multer](https://www.npmjs.com/package/multer) + [multer-storage-cloudinary](https://www.npmjs.com/package/multer-storage-cloudinary) |
+| Image storage | [Cloudinary](https://cloudinary.com/) 2.x via Multer and Domus's streaming storage engine |
 | Validation | [Joi](https://joi.dev/) |
 | Styling | React application styles |
 | Frontend | React + React Router + Vite |
@@ -96,7 +96,7 @@ Domus/
    ```bash
    npm run dev
    ```
-   The command starts Express on port 8080 and Vite on port 5173. Vite serves React and proxies API, CSRF-token, and health requests to Express. Keep this terminal open while developing; use `Ctrl+C` to stop both processes. The individual `dev:backend` and `dev:frontend` scripts are also available.
+   The command starts Express on port 8080, waits for its health endpoint, then starts Vite on port 5173. Vite proxies API, CSRF-token, and health requests to Express. Keep this terminal open while developing; use `Ctrl+C` to stop both processes. The individual `dev:backend` and `dev:frontend` scripts are also available.
 
 5. To build and serve the frontend with Express:
    ```bash
