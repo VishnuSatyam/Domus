@@ -20,3 +20,69 @@
     );
   });
 })();
+
+(function () {
+  "use strict";
+
+  var bookingForm = document.querySelector(".booking-form");
+  if (!bookingForm) return;
+
+  var checkIn = bookingForm.querySelector("[name='booking[checkIn]']");
+  var checkOut = bookingForm.querySelector("[name='booking[checkOut]']");
+  var feedback = bookingForm.querySelector("[data-booking-feedback]");
+  var reserveButton = bookingForm.querySelector("[data-reserve-button]");
+
+  function validateDates() {
+    checkOut.min = checkIn.value;
+    if (checkIn.value && checkOut.value && checkOut.value <= checkIn.value) {
+      checkOut.setCustomValidity("Check-out must be after check-in.");
+    } else {
+      checkOut.setCustomValidity("");
+    }
+  }
+
+  function showFeedback(message) {
+    feedback.textContent = message;
+    feedback.classList.remove("d-none");
+  }
+
+  checkIn.addEventListener("change", validateDates);
+  checkOut.addEventListener("change", validateDates);
+
+  bookingForm.addEventListener("submit", async function (event) {
+    validateDates();
+    if (!bookingForm.checkValidity() || bookingForm.dataset.submitting === "true") return;
+
+    event.preventDefault();
+    bookingForm.dataset.submitting = "true";
+    reserveButton.disabled = true;
+    reserveButton.textContent = "Reserving...";
+    feedback.classList.add("d-none");
+
+    try {
+      var response = await fetch(bookingForm.action, {
+        method: "POST",
+        body: new FormData(bookingForm),
+        credentials: "same-origin",
+      });
+
+      if (response.redirected) {
+        window.location.assign(response.url);
+        return;
+      }
+      if (response.status === 409) {
+        showFeedback("Those dates are no longer available. Please choose different dates.");
+      } else if (response.status === 400) {
+        showFeedback("Please check your dates and guest count, then try again.");
+      } else {
+        showFeedback("We could not create your reservation. Please try again.");
+      }
+    } catch {
+      showFeedback("We could not create your reservation. Please check your connection and try again.");
+    } finally {
+      bookingForm.dataset.submitting = "false";
+      reserveButton.disabled = false;
+      reserveButton.textContent = "Reserve";
+    }
+  });
+})();

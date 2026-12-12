@@ -241,6 +241,33 @@ test("unauthenticated users cannot change listings, create reviews, or create bo
   }).expect(302);
 });
 
+test("listing details show the reservation form only to authenticated non-owners", async () => {
+  const host = await createUser("host");
+  await createUser("guest");
+  const listing = await createListing(host, { maxGuests: 3, price: 1250 });
+
+  const guestPage = await (await login("guest")).get(`/listings/${listing._id}`).expect(200);
+  assert.match(guestPage.text, new RegExp(`<form\\s+action="/listings/${listing._id}/bookings"`));
+  assert.match(guestPage.text, /name="booking\[checkIn\]"/);
+  assert.match(guestPage.text, /name="booking\[checkOut\]"/);
+  assert.match(guestPage.text, /name="booking\[guests\]"/);
+  assert.match(guestPage.text, /<option value="3">3 guests<\/option>/);
+  assert.match(guestPage.text, /Reserve/);
+});
+
+test("listing details hide reservations from owners and prompt logged-out visitors to log in", async () => {
+  const host = await createUser("host");
+  const listing = await createListing(host);
+
+  const ownerPage = await (await login("host")).get(`/listings/${listing._id}`).expect(200);
+  assert.doesNotMatch(ownerPage.text, new RegExp(`/listings/${listing._id}/bookings`));
+  assert.match(ownerPage.text, /you cannot reserve it yourself/i);
+
+  const visitorPage = await request(app).get(`/listings/${listing._id}`).expect(200);
+  assert.doesNotMatch(visitorPage.text, new RegExp(`/listings/${listing._id}/bookings`));
+  assert.match(visitorPage.text, /href="\/login">log in<\/a> to reserve this listing/i);
+});
+
 test("listing owners can edit and delete, while other users cannot", async () => {
   const owner = await createUser("owner");
   await createUser("other");
