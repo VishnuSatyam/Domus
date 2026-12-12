@@ -21,4 +21,7 @@
     
     <% } %>
 </div>   
+<% if (pagination && pagination.pageCount > 1) { %>
+  <nav aria-label="Listing pages"><ul class="pagination justify-content-center"><% for (let pageNumber = 1; pageNumber <= pagination.pageCount; pageNumber += 1) { %><li class="page-item <%= pageNumber === pagination.page ? 'active' : '' %>"><a class="page-link" href="/listings?<%= detailSearch ? `${detailSearch}&` : '' %>page=<%= pageNumber %>"><%= pageNumber %></a></li><% } %></ul></nav>
+<% } %>
 

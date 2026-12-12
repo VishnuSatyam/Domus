@@ -17,7 +17,7 @@ Domus (Latin for "home") is a full-stack property rental platform built with Nod
 
 ## Production hardening
 
-- Sessions are stored in MongoDB via `connect-mongo`, are never created for anonymous visitors, and use `httpOnly`, `sameSite=lax`, and production-only `secure` cookies.
+- Sessions are stored in MongoDB via `connect-mongo` and use `httpOnly`, `sameSite=lax`, and production-only `secure` cookies. Page rendering and `GET /csrf-token` initialize session state so each visitor can receive a CSRF token.
 - `owner` and `reviews` are never accepted from the browser — listing updates load the existing document, apply only the whitelisted fields, then validate and save.
 - New Cloudinary uploads store both a URL and a public ID. Replacing or deleting a listing's image cleans up only assets in the `domus_DEV` folder, and a failed Cloudinary cleanup is surfaced as an error rather than silently ignored.
 - Indexes support current filtering and ownership queries: `owner`, `location`, `country`, and `category` on listings; `author` on reviews.
@@ -132,6 +132,15 @@ npm run test:watch
 The route tests use `mongodb-memory-server`, which spins up a temporary, isolated database — they never touch your configured `ATLASDB_URL` or a real Cloudinary account (Cloudinary deletion is mocked for the image-replacement test).
 
 ## Maintenance scripts
+
+## Security, authentication, and deployment
+
+- Sessions use MongoDB with HTTP-only, SameSite cookies; verified email is required for marketplace mutations.
+- Signup creates accounts. OTP verification only verifies an existing account; OTP values are hashed, expire after five minutes, and enforce resend/attempt controls.
+- All unsafe requests require a session-bound CSRF token, regardless of whether an `Origin` header is present. HTML forms receive the token from the page and submit it automatically; API clients should fetch `GET /csrf-token` with credentials and send `X-CSRF-Token`. CORS origin allowlisting does not replace CSRF validation, and this app does not currently exempt any non-cookie API authentication path.
+- Listing discovery uses stable newest-first pagination (12 results per page). Booking creation/cancellation remain transactional, and the unique `ReservedNight` index prevents overlapping reservations.
+- Render: set `NODE_ENV=production`, `TRUST_PROXY=1`, `ALLOWED_ORIGINS`, Atlas, Cloudinary, SMTP, `SESSION_SECRET`, and `OTP_SECRET`. Use `/health` for the health check.
+- Razorpay is payment-model groundwork only; no live order, signature, webhook, or refund processing is implemented.
 
 The historical owner-backfill migration is retained for databases created before listings had a required `owner` field. It uses `ATLASDB_URL` and refuses to run unless explicitly confirmed:
 

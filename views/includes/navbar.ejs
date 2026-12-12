@@ -35,7 +35,7 @@
           <% } else { %>
           <a class="nav-link" href="/bookings">My Bookings</a>
           <a class="nav-link" href="/host/bookings">My Reservations</a>
-          <a class="nav-link auth-link" href="/logout">Log out</a>
+          <form action="/logout" method="POST" class="d-inline"><button class="nav-link auth-link border-0 bg-transparent" type="submit">Log out</button></form>
           <% } %>
           <span class="header-icon d-none d-lg-inline-flex"><i class="bi bi-globe2"></i></span>
         </div>

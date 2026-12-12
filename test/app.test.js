@@ -1,5 +1,6 @@
 process.env.NODE_ENV = "test";
 process.env.SESSION_SECRET = "test-only-session-secret";
+process.env.ALLOWED_ORIGINS = "https://domus.test";
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -16,6 +17,7 @@ let Listing;
 let ReservedNight;
 let Review;
 let User;
+let EmailOtp;
 
 const listingData = { title: "Quiet apartment", description: "A calm, comfortable place to stay.", price: 1200, country: "India", location: "Goa" };
 
@@ -23,9 +25,21 @@ async function createUser(username) {
   return User.register(new User({ username, email: `${username}@example.test`, emailVerified: true, emailVerifiedAt: new Date() }), "password123");
 }
 
-async function login(username) {
+async function csrfAgent() {
   const agent = request.agent(app);
+  let csrfToken = (await agent.get("/csrf-token").expect(200)).body.csrfToken;
+  for (const method of ["post", "put", "patch", "delete"]) {
+    const original = agent[method].bind(agent);
+    agent[method] = (url) => original(url).set("X-CSRF-Token", csrfToken);
+  }
+  agent.setCsrfToken = (token) => { csrfToken = token; };
+  return agent;
+}
+
+async function login(username) {
+  const agent = await csrfAgent();
   await agent.post("/login").type("form").send({ username, password: "password123" }).expect(302);
+  agent.setCsrfToken((await agent.get("/csrf-token").expect(200)).body.csrfToken);
   return agent;
 }
 
@@ -108,6 +122,7 @@ before(async () => {
   ReservedNight = require("../models/reservedNight.js");
   Review = require("../models/review.js");
   User = require("../models/user.js");
+  EmailOtp = require("../models/emailOtp.js");
   await mongoose.connect(process.env.ATLASDB_URL);
   await ReservedNight.init();
   await PaymentAttempt.init();
@@ -121,6 +136,7 @@ afterEach(async () => {
     Listing.deleteMany({}),
     Review.deleteMany({}),
     User.deleteMany({}),
+    EmailOtp.deleteMany({}),
   ]);
 });
 
@@ -136,6 +152,124 @@ test("homepage renders branded discovery content from listings", async () => {
   const response = await request(app).get("/").expect(200);
   assert.match(response.text, /Find your next place to feel at home/);
   assert.match(response.text, /Homepage villa/);
+});
+
+test("email OTP verifies an existing account once and rejects reuse, expiry, and bad attempts", async () => {
+  const { setTransportFactory } = require("../utils/email.js");
+  const sent = [];
+  setTransportFactory(() => ({ sendMail: async (message) => { sent.push(message); } }));
+  try {
+    const user = await User.register(new User({ username: "unverified", email: "unverified@example.test" }), "password123");
+    const agent = await csrfAgent();
+    await agent.post("/verify-email/request").type("form").send({ email: user.email }).expect(302);
+    const code = sent[0].text.match(/\d{6}/)[0];
+    await agent.post("/verify-email").type("form").send({ email: user.email, code }).expect(302);
+    assert.equal((await User.findById(user._id)).emailVerified, true);
+    agent.setCsrfToken((await agent.get("/csrf-token").expect(200)).body.csrfToken);
+    await agent.post("/verify-email").type("form").send({ email: user.email, code }).expect(302);
+    await EmailOtp.create({ email: "expired@example.test", codeHash: "x", expiresAt: new Date(Date.now() - 1), resendAvailableAt: new Date(), requestIp: "test" });
+    await agent.post("/verify-email").type("form").send({ email: "expired@example.test", code: "123456" }).expect(302);
+  } finally { setTransportFactory(); }
+});
+
+test("OTP resend enforces cooldown and permits a resend after it expires", async () => {
+  const { setTransportFactory } = require("../utils/email.js");
+  const sent = [];
+  setTransportFactory(() => ({ sendMail: async (message) => { sent.push(message); } }));
+  try {
+    const user = await User.register(new User({ username: "resend-user", email: "resend@example.test" }), "password123");
+    const agent = await csrfAgent();
+    await agent.post("/verify-email/request").type("form").send({ email: user.email }).expect(302);
+    assert.equal(sent.length, 1);
+    const originalChallenge = await EmailOtp.findOne({ email: user.email });
+
+    await agent.post("/verify-email/request").type("form").send({ email: user.email }).expect(302);
+    assert.equal(sent.length, 1);
+    assert.equal((await EmailOtp.findOne({ email: user.email })).requestCount, 1);
+
+    await EmailOtp.updateOne({ email: user.email }, { resendAvailableAt: new Date(Date.now() - 1) });
+    await agent.post("/verify-email/request").type("form").send({ email: user.email }).expect(302);
+    const resentChallenge = await EmailOtp.findOne({ email: user.email });
+    assert.equal(sent.length, 2);
+    assert.equal(resentChallenge.requestCount, 2);
+    assert.notEqual(resentChallenge.codeHash, originalChallenge.codeHash);
+  } finally { setTransportFactory(); }
+});
+
+test("OTP rejects attempts after the configured maximum, including the correct code", async () => {
+  const { setTransportFactory } = require("../utils/email.js");
+  const sent = [];
+  setTransportFactory(() => ({ sendMail: async (message) => { sent.push(message); } }));
+  try {
+    const user = await User.register(new User({ username: "attempt-user", email: "attempt@example.test" }), "password123");
+    const agent = await csrfAgent();
+    await agent.post("/verify-email/request").type("form").send({ email: user.email }).expect(302);
+    const correctCode = sent[0].text.match(/\d{6}/)[0];
+    const wrongCode = correctCode === "999999" ? "000001" : "999999";
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await agent.post("/verify-email").type("form").send({ email: user.email, code: wrongCode }).expect(302);
+    }
+    assert.equal((await EmailOtp.findOne({ email: user.email })).attempts, 5);
+    await agent.post("/verify-email").type("form").send({ email: user.email, code: correctCode }).expect(302);
+    assert.equal((await User.findById(user._id)).emailVerified, false);
+  } finally { setTransportFactory(); }
+});
+
+test("CSRF tokens protect unsafe requests with and without Origin", async () => {
+  const origin = "https://domus.test";
+  const cookieSession = request.agent(app);
+  await createUser("csrf-user");
+  await request(app).post("/logout").expect(403);
+  let validToken = (await cookieSession.get("/csrf-token").expect(200)).body.csrfToken;
+  await cookieSession.post("/login").set("X-CSRF-Token", validToken).type("form").send({ username: "csrf-user", password: "password123" }).expect(302);
+  validToken = (await cookieSession.get("/csrf-token").expect(200)).body.csrfToken;
+  for (const requestOrigin of [undefined, origin]) {
+    const missing = cookieSession.post("/logout");
+    if (requestOrigin) missing.set("Origin", requestOrigin);
+    await missing.expect(403);
+
+    const invalid = cookieSession.post("/logout").set("X-CSRF-Token", "invalid");
+    if (requestOrigin) invalid.set("Origin", requestOrigin);
+    await invalid.expect(403);
+  }
+  await cookieSession.post("/logout").set("Origin", origin).set("X-CSRF-Token", validToken).expect(302);
+
+  const noOriginSession = request.agent(app);
+  let noOriginToken = (await noOriginSession.get("/csrf-token").expect(200)).body.csrfToken;
+  await noOriginSession.post("/login").set("X-CSRF-Token", noOriginToken).type("form").send({ username: "csrf-user", password: "password123" }).expect(302);
+  noOriginToken = (await noOriginSession.get("/csrf-token").expect(200)).body.csrfToken;
+  await noOriginSession.post("/logout").set("X-CSRF-Token", noOriginToken).expect(302);
+});
+
+test("CORS grants credentialed access only to configured origins", async () => {
+  const allowed = await request(app).get("/csrf-token").set("Origin", "https://domus.test").expect(200);
+  assert.equal(allowed.headers["access-control-allow-origin"], "https://domus.test");
+  assert.equal(allowed.headers["access-control-allow-credentials"], "true");
+  assert.match(allowed.headers.vary, /Origin/i);
+
+  const preflight = await request(app).options("/csrf-token")
+    .set("Origin", "https://domus.test")
+    .set("Access-Control-Request-Method", "POST")
+    .set("Access-Control-Request-Headers", "content-type,x-csrf-token")
+    .expect(204);
+  assert.match(preflight.headers["access-control-allow-methods"], /POST/);
+  assert.match(preflight.headers["access-control-allow-headers"], /X-CSRF-Token/i);
+
+  const disallowed = await request(app).get("/csrf-token").set("Origin", "https://other.example").expect(200);
+  assert.equal(disallowed.headers["access-control-allow-origin"], undefined);
+  assert.equal(disallowed.headers["access-control-allow-credentials"], undefined);
+
+  const noOrigin = await request(app).get("/csrf-token").expect(200);
+  assert.equal(noOrigin.headers["access-control-allow-origin"], undefined);
+});
+
+test("logout is POST-only and listing pagination validates page input", async () => {
+  const host = await createUser("host");
+  await createListing(host, { title: "Page one" });
+  await request(app).get("/logout").expect(404);
+  await request(app).get("/listings?page=invalid").expect(200);
+  await request(app).get("/listings?page=9999").expect(200);
 });
 
 test("booking endpoint accepts the URL-encoded payload used by the booking interface", async () => {
@@ -251,13 +385,33 @@ test("a booking retains multiple non-captured payment attempts", async () => {
 test("unauthenticated users cannot change listings, create reviews, or create bookings", async () => {
   const owner = await createUser("owner");
   const listing = await createListing(owner);
-  await request(app).post("/listings").type("form").send({ listing: listingData }).expect(302);
+  const anonymousAgent = await csrfAgent();
+  await anonymousAgent.post("/listings").type("form").send({ listing: listingData }).expect(302);
   await request(app).get(`/listings/${listing._id}/edit`).expect(302);
-  await request(app).delete(`/listings/${listing._id}`).expect(302);
-  await request(app).post(`/listings/${listing._id}/reviews`).type("form").send({ review: { rating: 5, comment: "Great stay" } }).expect(302);
-  await request(app).post(`/listings/${listing._id}/bookings`).type("form").send({
+  await anonymousAgent.delete(`/listings/${listing._id}`).expect(302);
+  await anonymousAgent.post(`/listings/${listing._id}/reviews`).type("form").send({ review: { rating: 5, comment: "Great stay" } }).expect(302);
+  await anonymousAgent.post(`/listings/${listing._id}/bookings`).type("form").send({
     booking: { checkIn: "2027-06-10", checkOut: "2027-06-11", guests: 1 },
   }).expect(302);
+});
+
+test("unverified users are blocked from protected mutations while verified users can act", async () => {
+  const host = await createUser("review-host");
+  const listing = await createListing(host);
+  await User.register(new User({ username: "pending-user", email: "pending@example.test" }), "password123");
+  await createUser("verified-user");
+
+  const pendingAgent = await login("pending-user");
+  const blocked = await pendingAgent.post(`/listings/${listing._id}/reviews`)
+    .type("form").send({ review: { rating: 5, comment: "Looks wonderful." } }).expect(302);
+  assert.equal(blocked.headers.location, "/verify-email");
+  assert.equal(await Review.countDocuments({ author: (await User.findOne({ username: "pending-user" }))._id }), 0);
+
+  const verifiedAgent = await login("verified-user");
+  await verifiedAgent.post(`/listings/${listing._id}/reviews`)
+    .type("form").send({ review: { rating: 5, comment: "Looks wonderful." } }).expect(302);
+  const verifiedUser = await User.findOne({ username: "verified-user" });
+  assert.equal(await Review.countDocuments({ author: verifiedUser._id }), 1);
 });
 
 test("listing details show the reservation form only to authenticated non-owners", async () => {
@@ -266,6 +420,7 @@ test("listing details show the reservation form only to authenticated non-owners
   const listing = await createListing(host, { maxGuests: 3, price: 1250 });
 
   const guestPage = await (await login("guest")).get(`/listings/${listing._id}`).expect(200);
+  assert.match(guestPage.text, /<meta name="csrf-token" content="[a-f0-9]{64}"/);
   assert.match(guestPage.text, new RegExp(`<form\\s+action="/listings/${listing._id}/bookings"`));
   assert.match(guestPage.text, /name="booking\[checkIn\]"/);
   assert.match(guestPage.text, /name="booking\[checkOut\]"/);
@@ -787,9 +942,10 @@ test("cancellation hides booking existence, rejects invalid states, and requires
   await otherHostAgent.post(`/host/bookings/${booking._id}/cancel`).expect(404);
   await guestAgent.post("/bookings/not-an-object-id/cancel").expect(404);
   await guestAgent.post(`/bookings/${new mongoose.Types.ObjectId()}/cancel`).expect(404);
-  const unauthenticated = await request(app).post(`/bookings/${booking._id}/cancel`).expect(302);
+  const anonymousAgent = await csrfAgent();
+  const unauthenticated = await anonymousAgent.post(`/bookings/${booking._id}/cancel`).expect(302);
   assert.equal(unauthenticated.headers.location, "/login");
-  const unauthenticatedHost = await request(app).post(`/host/bookings/${booking._id}/cancel`).expect(302);
+  const unauthenticatedHost = await anonymousAgent.post(`/host/bookings/${booking._id}/cancel`).expect(302);
   assert.equal(unauthenticatedHost.headers.location, "/login");
 
   const unexpectedId = new mongoose.Types.ObjectId();

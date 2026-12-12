@@ -2,6 +2,7 @@ const express = require("express");
 const app = express();
 const mongoose = require("mongoose");
 const path = require("path");
+const crypto = require("node:crypto");
 const methodOverride = require("method-override");
 const ejsMate = require("ejs-mate");
 
@@ -64,10 +65,44 @@ const sessionOptions = {
   },
 };
 
-if (process.env.NODE_ENV === "production") app.set("trust proxy", 1);
+if (process.env.NODE_ENV === "production") app.set("trust proxy", Number(process.env.TRUST_PROXY || 1));
+
+const allowedOrigins = new Set((process.env.ALLOWED_ORIGINS || "").split(",").map((origin) => origin.trim()).filter(Boolean));
+app.use((req, res, next) => {
+  const origin = req.get("origin");
+  res.vary("Origin");
+  if (origin && allowedOrigins.has(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Access-Control-Allow-Credentials", "true");
+    if (req.method === "OPTIONS") {
+      res.setHeader("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, PATCH, DELETE");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-CSRF-Token");
+    }
+  }
+  if (req.method === "OPTIONS") return res.sendStatus(204);
+  next();
+});
 
 app.use(session({ ...sessionOptions, store }));
 app.use(flash());
+
+app.use((req, res, next) => {
+  if (!req.session.csrfToken) req.session.csrfToken = crypto.randomBytes(32).toString("hex");
+  res.locals.csrfToken = req.session.csrfToken;
+  next();
+});
+app.get("/csrf-token", (req, res) => res.json({ csrfToken: req.session.csrfToken }));
+app.use((req, res, next) => {
+  if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
+  const token = req.get("x-csrf-token") || req.body?._csrf;
+  const expected = req.session.csrfToken;
+  const tokenBuffer = typeof token === "string" ? Buffer.from(token) : Buffer.alloc(0);
+  const expectedBuffer = Buffer.from(expected);
+  if (tokenBuffer.length !== expectedBuffer.length || !crypto.timingSafeEqual(tokenBuffer, expectedBuffer)) {
+    return res.status(403).send("Invalid request token.");
+  }
+  next();
+});
 
 app.use(passport.initialize());
 app.use(passport.session());
@@ -85,6 +120,7 @@ app.use((req, res, next) => {
 });
 
 app.get("/", homeController.index);
+app.get("/health", (req, res) => res.status(200).json({ status: "ok" }));
 
 app.use("/listings", listingRouter);
 app.use("/", bookingRouter);

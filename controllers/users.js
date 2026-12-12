@@ -22,6 +22,8 @@ module.exports.requestOtp = async (req, res, next) => {
   if (existing && existing.resendAvailableAt > now) { req.flash("success", GENERIC_OTP_MESSAGE); return res.redirect("/verify-email"); }
   const ipRequests = await EmailOtp.countDocuments({ requestIp: ipFor(req), createdAt: { $gte: new Date(now - 15 * 60 * 1000) } });
   if (ipRequests >= 5) { req.flash("success", GENERIC_OTP_MESSAGE); return res.redirect("/verify-email"); }
+  const user = await User.findOne({ email });
+  if (!user) { req.flash("success", GENERIC_OTP_MESSAGE); return res.redirect("/verify-email"); }
   const code = crypto.randomInt(100000, 1000000).toString();
   await EmailOtp.findOneAndUpdate({ email }, { codeHash: hashOtp(email, code), expiresAt: new Date(now.getTime() + OTP_TTL_MS), attempts: 0, resendAvailableAt: new Date(now.getTime() + RESEND_COOLDOWN_MS), requestIp: ipFor(req), $inc: { requestCount: 1 } }, { upsert: true, new: true, setDefaultsOnInsert: true });
   try { await sendOtpEmail({ to: email, code }); } catch (error) { return next(error); }
@@ -36,12 +38,9 @@ module.exports.verifyOtp = async (req, res, next) => {
     if (challenge) await EmailOtp.updateOne({ _id: challenge._id }, { $inc: { attempts: 1 } });
     req.flash("error", "That verification code is invalid or expired."); return res.redirect(`/verify-email?email=${encodeURIComponent(email)}`);
   }
-  let user = await User.findOne({ email });
-  if (!user) {
-    const username = `member-${crypto.randomBytes(6).toString("hex")}`;
-    user = new User({ username, email, emailVerified: true, emailVerifiedAt: new Date() });
-    await User.register(user, crypto.randomBytes(32).toString("hex"));
-  } else { user.emailVerified = true; user.emailVerifiedAt = new Date(); await user.save(); }
+  const user = await User.findOne({ email });
+  if (!user) { req.flash("error", "That verification code is invalid or expired."); return res.redirect("/verify-email"); }
+  user.emailVerified = true; user.emailVerifiedAt = new Date(); await user.save();
   await EmailOtp.deleteOne({ _id: challenge._id });
   const redirectUrl = req.session.redirectUrl || "/";
   req.session.regenerate((error) => { if (error) return next(error); req.login(user, (loginError) => { if (loginError) return next(loginError); req.flash("success", "Email verified. Welcome to Domus!"); res.redirect(redirectUrl); }); });

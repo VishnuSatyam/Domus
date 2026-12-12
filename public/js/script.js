@@ -22,6 +22,17 @@
 })();
 
 (function () {
+  var token = document.querySelector("meta[name='csrf-token']")?.content;
+  if (!token) return;
+  document.querySelectorAll("form[method='POST'], form[method='post']").forEach(function (form) {
+    if (form.querySelector("input[name='_csrf']")) return;
+    var input = document.createElement("input");
+    input.type = "hidden"; input.name = "_csrf"; input.value = token;
+    form.appendChild(input);
+  });
+})();
+
+(function () {
   "use strict";
 
   var bookingForm = document.querySelector(".booking-form");

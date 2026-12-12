@@ -1,4 +1,5 @@
 const nodemailer = require("nodemailer");
+let transportFactory = createTransport;
 
 function createTransport() {
   if (!process.env.SMTP_HOST) return null;
@@ -11,7 +12,7 @@ function createTransport() {
 }
 
 async function sendOtpEmail({ to, code }) {
-  const transport = createTransport();
+  const transport = transportFactory();
   if (!transport) throw new Error("Email delivery is not configured.");
   await transport.sendMail({
     from: process.env.EMAIL_FROM || "Domus <no-reply@example.com>",
@@ -21,4 +22,5 @@ async function sendOtpEmail({ to, code }) {
   });
 }
 
-module.exports = { sendOtpEmail };
+function setTransportFactory(factory) { transportFactory = factory || createTransport; }
+module.exports = { sendOtpEmail, setTransportFactory };

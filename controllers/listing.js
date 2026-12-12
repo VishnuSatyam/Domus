@@ -50,7 +50,13 @@ module.exports.index = async (req, res) => {
     if (unavailableListingIds.length) filters._id = { $nin: unavailableListingIds };
   }
 
-  const allListings = await Listing.find(filters);
+  const requestedPage = Number.parseInt(req.query.page, 10);
+  const page = Number.isInteger(requestedPage) && requestedPage > 0 ? Math.min(requestedPage, 10000) : 1;
+  const pageSize = 12;
+  const [allListings, listingCount] = await Promise.all([
+    Listing.find(filters).sort({ _id: -1 }).skip((page - 1) * pageSize).limit(pageSize),
+    Listing.countDocuments(filters),
+  ]);
   const detailSearch = new URLSearchParams();
   if (availabilitySearch.startDate) detailSearch.set("startDate", availabilitySearch.startDate);
   if (availabilitySearch.endDate) detailSearch.set("endDate", availabilitySearch.endDate);
@@ -60,6 +66,7 @@ module.exports.index = async (req, res) => {
     allListings,
     detailSearch: detailSearch.toString(),
     search: { where: normalizedWhere, startDate, endDate, guests },
+    pagination: { page, pageSize, pageCount: Math.ceil(listingCount / pageSize) },
   });
 };
 
