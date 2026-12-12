@@ -1,0 +1,17 @@
+# Migration incomplete: EJS to React
+
+## Result
+
+React is now the sole user-facing application. Express serves the built React shell and retains JSON APIs and backend business logic. EJS templates, render routes, EJS-only assets, and their dependencies have been removed. The requested backend/frontend checks pass; full authenticated browser flows and a persisted `typescript_validate_runtime` result remain unavailable and are not claimed.
+
+## Requested accounting
+
+1. **EJS files removed (16):** `bookings/index.ejs`, `bookings/show.ejs`, `error.ejs`, `home.ejs`, `hostBookings/index.ejs`, `hostBookings/show.ejs`, `includes/footer.ejs`, `includes/navbar.ejs`, `layouts/boilerplate.ejs`, `listings/edit.ejs`, `listings/index.ejs`, `listings/new.ejs`, `listings/show.ejs`, `users/login.ejs`, `users/signup.ejs`, and `users/verify-email.ejs`.
+2. **Routes removed or converted:** removed EJS route rendering and the legacy user router; removed listing form routes (`/listings/new`, `/listings/:id/edit`); browser GETs now receive the React SPA shell. React preserves client redirects for prior `/listings` URLs. All `/api/v1` JSON endpoints remain.
+3. **Features migrated into React:** signup, login/logout, OTP verification, profile overview, listing discovery/search/detail/save, host listing creation/edit/delete, review create/delete, guest booking history/detail/cancel, and host reservation list/detail/confirm/cancel.
+4. **Backend files preserved:** Express API/business services; Passport and Mongo-backed sessions; OTP lifecycle; CSRF/CORS; listing/review/booking models and indexes; Joi validation; Cloudinary/Multer upload behavior; ownership and verified-user checks; booking/cancellation transactions and concurrency safeguards.
+5. **Dependencies removed:** `ejs`, `ejs-mate`, `method-override`, and `connect-flash` from `backend/package.json` and `backend/package-lock.json`. `npm uninstall` could not complete because of the pre-existing `multer-storage-cloudinary@4` peer requirement for Cloudinary 1.x while the project uses Cloudinary 2.x; the manifest was updated and corresponding lock entries were pruned without forcing npm resolution. A clean install was not rerun.
+6. **Test results:** backend `npm test` — 67/67 passed; frontend `npm test` — 10/10 passed across 6 files; `npm run build` — passed. Production Express direct-route SPA tests pass. Root `npm run dev` starts Express on port 8080, waits for `/health`, then starts Vite on port 5173.
+7. **Browser/runtime evidence:** MongoDB returned 26 listings; homepage rendered 24 cards and all 24 displayed images loaded; Goa search returned 3 results; detail and save/unsave worked. Desktop/mobile layouts had no horizontal overflow. Anonymous booking returned the expected 401; React showed the sign-in prompt, disabled Reserve, and retained selected dates in the return URL. The `typescript_validate_runtime` tool was not exposed in the available tool catalog, so no standalone persisted result exists. Signup/OTP/login and authenticated CRUD/review/booking/host dashboard submissions were not completed in a browser against the configured database; backend integration tests cover these API flows with isolated data and mocked email/upload transports.
+8. **Remaining limitations:** authenticated browser end-to-end flows and clean dependency installation remain unverified. No Google OAuth, payments, or unrelated features were added. No commit was created.
+9. **Recommended commit message:** `Retire EJS and serve the Domus React application`

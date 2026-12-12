@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" role="img" aria-labelledby="title">
+  <title id="title">Domus stay image placeholder</title>
+  <rect width="1200" height="800" fill="#eee9e2"/>
+  <path d="M0 550 240 350l190 160 220-235 250 275 130-115 170 150v215H0z" fill="#d8c9bd"/>
+  <path d="m295 800 2-300 203-162 207 162v300z" fill="#f8f6f2"/>
+  <path d="M260 510 500 320l242 190-32 40-210-165-208 165z" fill="#9b403b"/>
+  <rect x="425" y="545" width="82" height="120" rx="3" fill="#c6a48a"/>
+  <rect x="548" y="516" width="84" height="84" rx="3" fill="#d9e3df"/>
+  <circle cx="925" cy="170" r="52" fill="#fff9ee"/>
+</svg>
