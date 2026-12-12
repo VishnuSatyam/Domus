@@ -11,6 +11,7 @@ const mongoose = require("mongoose");
 let mongoServer;
 let app;
 let Booking;
+let PaymentAttempt;
 let Listing;
 let ReservedNight;
 let Review;
@@ -53,6 +54,17 @@ async function createBookingRecord({ host, guest, listing, fields = {} }) {
   });
 }
 
+function paymentAttemptData({ booking, guest, fields = {} }) {
+  return {
+    booking: booking._id,
+    guest: guest._id,
+    amountPaise: 250000,
+    currency: "INR",
+    razorpayOrderId: `order_${new mongoose.Types.ObjectId().toString()}`,
+    ...fields,
+  };
+}
+
 async function reserveNights({ host, guest, listing, checkIn, checkOut }) {
   const booking = await Booking.create({
     listing: listing._id,
@@ -91,17 +103,20 @@ before(async () => {
   process.env.ATLASDB_URL = mongoServer.getUri();
   app = require("../app.js");
   Booking = require("../models/booking.js");
+  PaymentAttempt = require("../models/paymentAttempt.js");
   Listing = require("../models/listing.js");
   ReservedNight = require("../models/reservedNight.js");
   Review = require("../models/review.js");
   User = require("../models/user.js");
   await mongoose.connect(process.env.ATLASDB_URL);
   await ReservedNight.init();
+  await PaymentAttempt.init();
 });
 
 afterEach(async () => {
   await Promise.all([
     ReservedNight.deleteMany({}),
+    PaymentAttempt.deleteMany({}),
     Booking.deleteMany({}),
     Listing.deleteMany({}),
     Review.deleteMany({}),
@@ -113,6 +128,105 @@ after(async () => {
   await app.locals.sessionStore.close();
   await mongoose.disconnect();
   await mongoServer.stop();
+});
+
+test("payment attempts persist valid auditable Razorpay payment data", async () => {
+  const host = await createUser("host");
+  const guest = await createUser("guest");
+  const booking = await createBookingRecord({ host, guest, listing: await createListing(host) });
+  const capturedAt = new Date("2027-01-02T03:04:05.000Z");
+
+  const attempt = await PaymentAttempt.create(paymentAttemptData({
+    booking,
+    guest,
+    fields: {
+      status: "captured",
+      razorpayPaymentId: "pay_valid_attempt",
+      paymentMethod: "upi",
+      capturedAt,
+      metadata: { receipt: "booking-payment" },
+    },
+  }));
+
+  assert.equal(attempt.provider, "razorpay");
+  assert.equal(attempt.amountPaise, 250000);
+  assert.equal(attempt.currency, "INR");
+  assert.equal(attempt.status, "captured");
+  assert.equal(attempt.capturedAt.toISOString(), capturedAt.toISOString());
+  assert.ok(attempt.createdAt);
+  assert.ok(attempt.updatedAt);
+});
+
+test("payment attempts require core trusted references, amount, and Razorpay order IDs", async () => {
+  const invalid = new PaymentAttempt({ currency: "INR" });
+  await assert.rejects(
+    () => invalid.validate(),
+    (error) => ["booking", "guest", "amountPaise", "razorpayOrderId"]
+      .every((field) => error.errors[field]?.kind === "required"),
+  );
+});
+
+test("payment attempts reject invalid amounts, currencies, and statuses", async () => {
+  const host = await createUser("host");
+  const guest = await createUser("guest");
+  const booking = await createBookingRecord({ host, guest, listing: await createListing(host) });
+
+  for (const fields of [
+    { amountPaise: 0 },
+    { amountPaise: 12.5 },
+    { currency: "USD" },
+    { status: "processing" },
+  ]) {
+    const invalid = new PaymentAttempt(paymentAttemptData({ booking, guest, fields }));
+    await assert.rejects(() => invalid.validate());
+  }
+});
+
+test("payment attempts enforce Razorpay identifiers and captured-payment uniqueness", async () => {
+  const host = await createUser("host");
+  const guest = await createUser("guest");
+  const booking = await createBookingRecord({ host, guest, listing: await createListing(host) });
+  const orderId = "order_unique";
+  const paymentId = "pay_unique";
+  await PaymentAttempt.create(paymentAttemptData({ booking, guest, fields: { razorpayOrderId: orderId, razorpayPaymentId: paymentId } }));
+
+  await assert.rejects(
+    () => PaymentAttempt.create(paymentAttemptData({ booking, guest, fields: { razorpayOrderId: orderId } })),
+    (error) => error?.code === 11000,
+  );
+  await assert.rejects(
+    () => PaymentAttempt.create(paymentAttemptData({ booking, guest, fields: { razorpayPaymentId: paymentId } })),
+    (error) => error?.code === 11000,
+  );
+
+  await PaymentAttempt.create(paymentAttemptData({
+    booking,
+    guest,
+    fields: { status: "captured", razorpayPaymentId: "pay_captured_one", capturedAt: new Date() },
+  }));
+  await assert.rejects(
+    () => PaymentAttempt.create(paymentAttemptData({
+      booking,
+      guest,
+      fields: { status: "captured", razorpayPaymentId: "pay_captured_two", capturedAt: new Date() },
+    })),
+    (error) => error?.code === 11000,
+  );
+});
+
+test("a booking retains multiple non-captured payment attempts", async () => {
+  const host = await createUser("host");
+  const guest = await createUser("guest");
+  const booking = await createBookingRecord({ host, guest, listing: await createListing(host) });
+
+  await PaymentAttempt.create(paymentAttemptData({ booking, guest }));
+  await PaymentAttempt.create(paymentAttemptData({ booking, guest, fields: {
+    status: "failed",
+    failureCode: "BAD_REQUEST_ERROR",
+    failureDescription: "Payment was declined.",
+  } }));
+
+  assert.equal(await PaymentAttempt.countDocuments({ booking: booking._id }), 2);
 });
 
 test("unauthenticated users cannot change listings, create reviews, or create bookings", async () => {

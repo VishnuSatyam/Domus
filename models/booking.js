@@ -41,11 +41,15 @@ const bookingSchema = new Schema({
     default: "pending",
     required: true,
   },
+  // Reserved for the future unpaid-reservation expiry workflow. This is not a
+  // TTL index: expiry must cancel the booking and release ReservedNight rows.
+  paymentExpiresAt: { type: Date },
   listingSnapshot: { type: listingSnapshotSchema, required: true },
 }, { timestamps: true });
 
 bookingSchema.index({ guest: 1, createdAt: -1 });
 bookingSchema.index({ host: 1, createdAt: -1 });
 bookingSchema.index({ listing: 1, checkIn: 1, checkOut: 1 });
+bookingSchema.index({ status: 1, paymentExpiresAt: 1 });
 
 module.exports = mongoose.model("Booking", bookingSchema);
