@@ -208,9 +208,16 @@ test("versioned listing APIs return safe DTOs, filters, and availability", async
 });
 
 test("JSON authentication and OTP endpoints preserve session verification rules", async () => {
-  const { setTransportFactory } = require("../utils/email.js");
+  const { setResendFactory } = require("../utils/email.js");
   const sent = [];
-  setTransportFactory(() => ({ sendMail: async (message) => { sent.push(message); } }));
+  setResendFactory(() => ({
+  emails: {
+    send: async (message) => {
+      sent.push(message);
+      return { data: { id: "test-email-id" }, error: null };
+    },
+  },
+}));
   try {
     const user = await User.register(new User({
       username: "api-unverified",
@@ -240,7 +247,7 @@ test("JSON authentication and OTP endpoints preserve session verification rules"
     await agent.post("/api/v1/auth/logout").expect(200);
     assert.equal((await agent.get("/api/v1/session").expect(200)).body.authenticated, false);
   } finally {
-    setTransportFactory();
+    setResendFactory();
   }
 });
 
@@ -535,9 +542,16 @@ test("demo-host removal refuses accounts with booking activity", async () => {
 });
 
 test("email OTP verifies an existing account once and rejects reuse, expiry, and bad attempts", async () => {
-  const { setTransportFactory } = require("../utils/email.js");
+  const { setResendFactory } = require("../utils/email.js");
   const sent = [];
-  setTransportFactory(() => ({ sendMail: async (message) => { sent.push(message); } }));
+  setResendFactory(() => ({
+  emails: {
+    send: async (message) => {
+      sent.push(message);
+      return { data: { id: "test-email-id" }, error: null };
+    },
+  },
+}));
   try {
     const user = await User.register(new User({ username: "unverified", email: "unverified@example.test" }), "password123");
     const agent = await csrfAgent();
@@ -549,13 +563,20 @@ test("email OTP verifies an existing account once and rejects reuse, expiry, and
     await agent.post("/api/v1/auth/otp/verify").send({ email: user.email, code }).expect(400);
     await EmailOtp.create({ email: "expired@example.test", codeHash: "x", expiresAt: new Date(Date.now() - 1), resendAvailableAt: new Date(), requestIp: "test" });
     await agent.post("/api/v1/auth/otp/verify").send({ email: "expired@example.test", code: "123456" }).expect(400);
-  } finally { setTransportFactory(); }
+  } finally { setResendFactory(); }
 });
 
 test("OTP resend enforces cooldown and permits a resend after it expires", async () => {
-  const { setTransportFactory } = require("../utils/email.js");
+  const { setResendFactory } = require("../utils/email.js");
   const sent = [];
-  setTransportFactory(() => ({ sendMail: async (message) => { sent.push(message); } }));
+  setResendFactory(() => ({
+  emails: {
+    send: async (message) => {
+      sent.push(message);
+      return { data: { id: "test-email-id" }, error: null };
+    },
+  },
+}));
   try {
     const user = await User.register(new User({ username: "resend-user", email: "resend@example.test" }), "password123");
     const agent = await csrfAgent();
@@ -573,13 +594,20 @@ test("OTP resend enforces cooldown and permits a resend after it expires", async
     assert.equal(sent.length, 2);
     assert.equal(resentChallenge.requestCount, 2);
     assert.notEqual(resentChallenge.codeHash, originalChallenge.codeHash);
-  } finally { setTransportFactory(); }
+  } finally { setResendFactory(); }
 });
 
 test("OTP rejects attempts after the configured maximum, including the correct code", async () => {
-  const { setTransportFactory } = require("../utils/email.js");
+  const { setResendFactory } = require("../utils/email.js");
   const sent = [];
-  setTransportFactory(() => ({ sendMail: async (message) => { sent.push(message); } }));
+  setResendFactory(() => ({
+  emails: {
+    send: async (message) => {
+      sent.push(message);
+      return { data: { id: "test-email-id" }, error: null };
+    },
+  },
+}));
   try {
     const user = await User.register(new User({ username: "attempt-user", email: "attempt@example.test" }), "password123");
     const agent = await csrfAgent();
@@ -593,7 +621,7 @@ test("OTP rejects attempts after the configured maximum, including the correct c
     assert.equal((await EmailOtp.findOne({ email: user.email })).attempts, 5);
     await agent.post("/api/v1/auth/otp/verify").send({ email: user.email, code: correctCode }).expect(400);
     assert.equal((await User.findById(user._id)).emailVerified, false);
-  } finally { setTransportFactory(); }
+  } finally { setResendFactory(); }
 });
 
 test("CSRF tokens protect unsafe requests with and without Origin", async () => {
