@@ -11,7 +11,10 @@ const { MongoStore } = require("connect-mongo");
 const passport = require("passport");
 const LocalStrategy = require("passport-local");
 const User = require("./models/user.js");
-const { requireDatabaseUrl, requireSessionSecret } = require("./utils/config.js");
+const {
+  requireDatabaseUrl,
+  requireSessionSecret,
+} = require("./utils/config.js");
 const { deleteImage } = require("./utils/cloudinary.js");
 
 const apiRouter = require("./routes/api.js");
@@ -55,9 +58,15 @@ const sessionOptions = {
   },
 };
 
-if (process.env.NODE_ENV === "production") app.set("trust proxy", Number(process.env.TRUST_PROXY || 1));
+if (process.env.NODE_ENV === "production")
+  app.set("trust proxy", Number(process.env.TRUST_PROXY || 1));
 
-const allowedOrigins = new Set((process.env.ALLOWED_ORIGINS || "").split(",").map((origin) => origin.trim()).filter(Boolean));
+const allowedOrigins = new Set(
+  (process.env.ALLOWED_ORIGINS || "")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean),
+);
 app.use((req, res, next) => {
   const origin = req.get("origin");
   res.vary("Origin");
@@ -65,8 +74,14 @@ app.use((req, res, next) => {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Access-Control-Allow-Credentials", "true");
     if (req.method === "OPTIONS") {
-      res.setHeader("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, PATCH, DELETE");
-      res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-CSRF-Token");
+      res.setHeader(
+        "Access-Control-Allow-Methods",
+        "GET, HEAD, POST, PUT, PATCH, DELETE",
+      );
+      res.setHeader(
+        "Access-Control-Allow-Headers",
+        "Content-Type, X-CSRF-Token",
+      );
     }
   }
   if (req.method === "OPTIONS") return res.sendStatus(204);
@@ -76,20 +91,31 @@ app.use((req, res, next) => {
 app.use(session({ ...sessionOptions, store }));
 
 app.use((req, res, next) => {
-  if (!req.session.csrfToken) req.session.csrfToken = crypto.randomBytes(32).toString("hex");
+  if (!req.session.csrfToken)
+    req.session.csrfToken = crypto.randomBytes(32).toString("hex");
   res.locals.csrfToken = req.session.csrfToken;
   next();
 });
-app.get("/csrf-token", (req, res) => res.json({ csrfToken: req.session.csrfToken }));
+app.get("/csrf-token", (req, res) =>
+  res.json({ csrfToken: req.session.csrfToken }),
+);
 app.use((req, res, next) => {
   if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
   const token = req.get("x-csrf-token") || req.body?._csrf;
   const expected = req.session.csrfToken;
-  const tokenBuffer = typeof token === "string" ? Buffer.from(token) : Buffer.alloc(0);
+  const tokenBuffer =
+    typeof token === "string" ? Buffer.from(token) : Buffer.alloc(0);
   const expectedBuffer = Buffer.from(expected);
-  if (tokenBuffer.length !== expectedBuffer.length || !crypto.timingSafeEqual(tokenBuffer, expectedBuffer)) {
+  if (
+    tokenBuffer.length !== expectedBuffer.length ||
+    !crypto.timingSafeEqual(tokenBuffer, expectedBuffer)
+  ) {
     if (req.path.startsWith("/api/")) {
-      return res.status(403).json({ error: { code: "CSRF_INVALID", message: "Invalid request token." } });
+      return res
+        .status(403)
+        .json({
+          error: { code: "CSRF_INVALID", message: "Invalid request token." },
+        });
     }
     return res.status(403).send("Invalid request token.");
   }
@@ -106,7 +132,11 @@ app.get("/health", (req, res) => res.status(200).json({ status: "ok" }));
 
 app.use("/api/v1", apiRouter);
 app.get("/{*splat}", (req, res, next) => {
-  if (!req.path.startsWith("/api/") && req.accepts("html") && fs.existsSync(frontendIndexPath)) {
+  if (
+    !req.path.startsWith("/api/") &&
+    req.accepts("html") &&
+    fs.existsSync(frontendIndexPath)
+  ) {
     return res.sendFile(frontendIndexPath);
   }
   next(new ExpressError("Page Not Found", 404));
@@ -115,6 +145,14 @@ app.use((req, res, next) => next(new ExpressError("Page Not Found", 404)));
 
 // error handling middleware
 app.use((err, req, res, next) => {
+  console.error("[API_ERROR]", {
+    method: req.method,
+    path: req.originalUrl,
+    name: err.name,
+    message: err.message,
+    stack: err.stack,
+  });
+
   if (req.file && !req.uploadCommitted) {
     deleteImage({ publicId: req.file.filename }).catch(() => {
       console.error("Unable to remove an uncommitted upload");
@@ -137,12 +175,18 @@ app.use((err, req, res, next) => {
     message = "Something went wrong. Please try again later.";
   }
   if (req.path.startsWith("/api/")) {
-    const code = statusCode === 400 ? "BAD_REQUEST"
-      : statusCode === 401 ? "UNAUTHENTICATED"
-        : statusCode === 403 ? "FORBIDDEN"
-          : statusCode === 404 ? "NOT_FOUND"
-            : statusCode === 409 ? "CONFLICT"
-              : "INTERNAL_ERROR";
+    const code =
+      statusCode === 400
+        ? "BAD_REQUEST"
+        : statusCode === 401
+          ? "UNAUTHENTICATED"
+          : statusCode === 403
+            ? "FORBIDDEN"
+            : statusCode === 404
+              ? "NOT_FOUND"
+              : statusCode === 409
+                ? "CONFLICT"
+                : "INTERNAL_ERROR";
     return res.status(statusCode).json({ error: { code, message } });
   }
   res.status(statusCode).json({ error: { code: "REQUEST_FAILED", message } });
